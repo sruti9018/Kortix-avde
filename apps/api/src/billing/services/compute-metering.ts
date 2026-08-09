@@ -1,0 +1,506 @@
+// Billing v2 — sandbox compute metering.
+//
+// Sandboxes declare their reserved spec (cpu / memory / disk / gpu) in
+// kortix.yaml's `sandbox:` block. We bill against that reserved spec × wall-clock time
+// while the sandbox is `active`. Stopped / hibernated sandboxes do not accrue
+// charges in v1 (archive rate placeholder lives in tiers.ts for future use).
+//
+// Lifecycle:
+//   provisionSessionSandbox → startComputeSession (open row)
+//       │
+//       ├─ hibernate / user-stop / wake / restart hooks
+//       │     │
+//       │     ├─ pauseComputeSession (finalize cost, debit, mark stopped)
+//       │     └─ resumeComputeSession (open new row when sandbox starts again)
+//       │
+//       └─ remove → endComputeSession (finalize, no resume)
+//
+// Cron tick (tickRunningComputeCharges) runs every 15 minutes and partially
+// bills any session whose last_billed_at is > 1 hour ago, so a missed close
+// hook can never silently accrue 24h+ of uncharged compute.
+
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { creditAccounts, sandboxComputeSessions, sessionSandboxes } from '@kortix/db';
+import { config } from '../../config';
+import { getProvider, type ProviderName } from '../../platform/providers';
+import { getProviderComputeRateCard } from '../../platform/providers/compute-rates';
+import { db } from '../../shared/db';
+import {
+  insertComputeSession,
+  getOpenComputeSession,
+  getLatestComputeSession,
+  updateComputeSession,
+  claimComputeWindow,
+  releaseComputeWindow,
+  findStaleActiveSessions,
+  type SandboxSpec,
+} from '../repositories/compute-sessions';
+import { getCreditAccount } from '../repositories/credit-accounts';
+import {
+  billableWindowEnd,
+  computeLivenessGraceMs,
+  lastAliveAtOf,
+} from './compute-liveness';
+import { deductCredits } from './credits';
+import { accountMetersCompute } from './tiers';
+
+/** Kept in lockstep with accountMetersCompute() — see tier-facts.ts. */
+const METERED_BILLING_MODELS = ['per_seat', 'credit'] as const;
+
+const PARTIAL_BILL_INTERVAL_MS = 60 * 60 * 1000; // 1h
+// Bounded like every other periodic sweep in this codebase (REAP_BATCH_SIZE in
+// sandbox-reaper.ts, findStaleActiveSessions' default) so one pass can never
+// stampede a large backlog of reconcile candidates into a burst of provider/DB
+// writes — a full backlog just drains over several ticks instead.
+const RECONCILE_MISSING_BATCH_SIZE = 100;
+
+export interface StartComputeOpts {
+  sandboxId: string;
+  accountId: string;
+  sessionId?: string | null;
+  actorUserId?: string | null;
+  provider?: ProviderName;
+  spec: SandboxSpec;
+  metadata?: Record<string, unknown>;
+}
+
+/**
+ * Compute the cost (in USD, pre-balance-deduction) for a window.
+ * Hosted providers use one public customer rate. local-docker uses zero rates
+ * because it runs on operator-owned hardware.
+ */
+export function calculateComputeCost(
+  spec: SandboxSpec,
+  durationSeconds: number,
+  provider: ProviderName = 'daytona',
+): number {
+  if (durationSeconds <= 0) return 0;
+  const rate = getProviderComputeRateCard(provider);
+  const cpuCost = spec.cpuCores * rate.cpuPerCoreSecond * durationSeconds;
+  const memCost = spec.memoryGb * rate.memoryPerGbSecond * durationSeconds;
+  const diskCost = spec.diskGb * rate.diskPerGbSecond * durationSeconds;
+  return cpuCost + memCost + diskCost;
+}
+
+/**
+ * Open a metering row when a sandbox transitions to `active`.
+ * No-op for legacy accounts — they continue to be billed via the flat machine
+ * tier model in COMPUTE_TIERS.
+ */
+export async function startComputeSession(opts: StartComputeOpts): Promise<string | null> {
+  // Hard gate: self-hosted / billing-disabled deploys never meter compute, even
+  // if a credit_accounts row has a metered billing_model (stale data).
+  if (!config.KORTIX_BILLING_INTERNAL_ENABLED) return null;
+  const account = await getCreditAccount(opts.accountId);
+  // `accountMetersCompute`, NOT `isPerSeatAccount`. Per-seat used to be the only
+  // metered model, so the gate was written as an identity check; read literally
+  // it grants every other model free compute. The v3 `credit` plans are metered
+  // too — that omission would have been an unbilled hole through the new tiers.
+  if (!accountMetersCompute(account?.billingModel)) return null;
+
+  // If a row is already open (e.g. duplicate hook), reuse it.
+  const existing = await getOpenComputeSession(opts.sandboxId);
+  if (existing) return existing.id;
+
+  const row = await insertComputeSession({
+    accountId: opts.accountId,
+    sandboxId: opts.sandboxId,
+    sessionId: opts.sessionId ?? null,
+    actorUserId: opts.actorUserId ?? null,
+    provider: opts.provider ?? 'daytona',
+    cpuCores: opts.spec.cpuCores,
+    memoryGb: opts.spec.memoryGb,
+    diskGb: opts.spec.diskGb,
+    gpuCount: opts.spec.gpuCount ?? 0,
+    state: 'active',
+    metadata: (opts.metadata ?? {}) as Record<string, unknown>,
+  }).catch(async (err) => {
+    if ((err as { code?: string })?.code !== '23505') throw err;
+    return getOpenComputeSession(opts.sandboxId);
+  });
+  return row?.id ?? null;
+}
+
+/**
+ * Bill a partial window without closing the row. Updates `cost_usd` and
+ * `last_billed_at`, emits a `compute_debit` ledger entry, returns new cost.
+ * Used by both `pauseComputeSession` (final) and the cron tick (partial).
+ */
+async function settleComputeWindow(
+  row: typeof sandboxComputeSessions.$inferSelect,
+  windowEnd: Date,
+): Promise<number> {
+  const lastBilled = new Date(row.lastBilledAt);
+  // THE CLAMP — never bill past the last control-plane observation that the box
+  // was alive, plus the provider's own auto-stop ceiling. A sandbox physically
+  // cannot outlive that, so anything beyond it is billing a box that no longer
+  // exists (measured 2026-07-29: one row had accrued 829 hours this way, and
+  // 54% of an affected customer's compute bill was time the box provably could
+  // not have been running). See services/compute-liveness.ts.
+  const billableEnd = billableWindowEnd({
+    requestedEnd: windowEnd,
+    lastAliveAt: lastAliveAtOf(row),
+    graceMs: computeLivenessGraceMs(),
+  });
+  const durationSeconds = Math.max(0, (billableEnd.getTime() - lastBilled.getTime()) / 1000);
+  if (durationSeconds <= 0) {
+    // Nothing more is billable, but advance nothing either: `last_billed_at`
+    // stays put so a box that comes back alive resumes from where it stopped.
+    return 0;
+  }
+
+  const spec: SandboxSpec = {
+    cpuCores: row.cpuCores,
+    memoryGb: row.memoryGb,
+    diskGb: row.diskGb,
+    gpuCount: row.gpuCount,
+  };
+  const windowCost = calculateComputeCost(spec, durationSeconds, row.provider as ProviderName);
+  if (windowCost <= 0) {
+    // Still CAS'd: an unconditional write here would clobber a cursor another
+    // settler had legitimately advanced.
+    await claimComputeWindow({
+      id: row.id,
+      expectedLastBilledAt: row.lastBilledAt,
+      nextLastBilledAt: billableEnd.toISOString(),
+      addCostUsd: 0,
+    });
+    return 0;
+  }
+
+  // CLAIM BEFORE DEBITING. The order is the whole fix.
+  //
+  // This used to debit first and move the cursor afterwards, with the update
+  // keyed on `id` alone. Two settlers that had loaded the same row therefore
+  // both billed the same seconds — the customer paid twice for one hour, and
+  // the duplicate ledger rows were byte-identical and landed in the same
+  // second. Claiming first means the loser of the race bills nothing at all.
+  const claimed = await claimComputeWindow({
+    id: row.id,
+    expectedLastBilledAt: row.lastBilledAt,
+    nextLastBilledAt: billableEnd.toISOString(),
+    addCostUsd: windowCost,
+  });
+  if (!claimed) {
+    // Someone else settled this window. Not an error, and not worth a warning
+    // on a path that runs every few minutes for every live box.
+    return 0;
+  }
+
+  // Debit the wallet. deductCredits already triggers auto-topup as a
+  // fire-and-forget after a deduction (services/credits.ts:79).
+  try {
+    await deductCredits(
+      row.accountId,
+      windowCost,
+      `Sandbox compute · ${row.cpuCores}vCPU/${row.memoryGb}GB/${row.diskGb}GB · ${durationSeconds.toFixed(0)}s`,
+      'compute_debit',
+      // Derived from WHAT is billed — this session and this window end — so a
+      // retry after a lost response produces the same key and replays instead
+      // of charging again. The CAS claim above already stops two settlers from
+      // both billing; this covers the single settler that never learned its own
+      // debit succeeded.
+      `compute:${row.id}:${billableEnd.toISOString()}`,
+    );
+  } catch (err) {
+    // Out of credits + no auto-topup. Hand the window back so the next tick can
+    // retry the same seconds once the wallet can pay — the accrual must never
+    // outrun the ledger.
+    const released = await releaseComputeWindow({
+      id: row.id,
+      claimedLastBilledAt: billableEnd.toISOString(),
+      revertToLastBilledAt: row.lastBilledAt,
+      subCostUsd: windowCost,
+    });
+    console.warn(
+      `[compute-metering] failed to debit ${row.accountId} for session ${row.id}` +
+        `${released ? '' : ' (window NOT released — another settler moved the cursor; seconds forfeited)'}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return 0;
+  }
+
+  return windowCost;
+}
+
+/**
+ * Sandbox transitioned to stopped/hibernated. Settle and close the row.
+ * The next runtime start will open a fresh row via startComputeSession.
+ *
+ * `windowEnd` bills through an EARLIER, affirmatively-evidenced instant instead
+ * of `now` — used by the billing-invariant sweep (projects/sandbox-reaper.ts
+ * `reconcileOrphanComputeSessions`) when it finds a row that has been open long
+ * after the box actually died: a box whose sandbox row we flipped to `stopped`
+ * 34 days ago must be billed through that flip, not through the moment we
+ * finally noticed. `settleComputeWindow` clamps a window end at or behind
+ * `last_billed_at` to a zero-cost settle, so this can only ever stop future
+ * accrual — it never re-charges and never silently refunds an already-debited
+ * amount (refunds stay a deliberate human action: see
+ * scripts/reimburse-compute-leak.ts). Omitted → `now`, the original behaviour.
+ */
+export async function pauseComputeSession(sandboxId: string, windowEnd?: Date): Promise<void> {
+  if (!config.KORTIX_BILLING_INTERNAL_ENABLED) return;
+  const row = await getOpenComputeSession(sandboxId);
+  if (!row) return;
+
+  const now = new Date();
+  const billThrough =
+    windowEnd && !Number.isNaN(windowEnd.getTime()) && windowEnd.getTime() < now.getTime()
+      ? windowEnd
+      : now;
+  await closeComputeWindow(row, 'stopped', billThrough);
+}
+
+/**
+ * THE ONLY writer of `sandbox_compute_sessions.ended_at`.
+ *
+ * `ended_at` is what every downstream reader treats as "this window is closed
+ * and will never accrue again" — `getOpenComputeSession` keys off `IS NULL`, the
+ * usage rollup in projects/routes/gateway.ts coalesces to it, and the reimburse
+ * script bounds refunds by it. Two independent writers is how a window ends up
+ * settled to one instant and stamped with another. Settling and stamping happen
+ * here, in that order, or not at all; the two exported closers differ only in
+ * the terminal state they record.
+ */
+async function closeComputeWindow(
+  row: typeof sandboxComputeSessions.$inferSelect,
+  state: 'stopped' | 'finalized',
+  billThrough: Date,
+): Promise<void> {
+  await settleComputeWindow(row, billThrough);
+  await updateComputeSession(row.id, { state, endedAt: billThrough.toISOString() });
+}
+
+/**
+ * Record that the CONTROL PLANE observed this box alive — the only thing that
+ * lets its window keep billing (services/compute-liveness.ts). Called wherever
+ * the API itself confirms a running box: a `getStatus()` that answered
+ * `running`, a completed busy probe.
+ *
+ * Deliberately NOT called from anything the sandbox authors about itself. The
+ * execution-lease heartbeat is exactly such a signal and it is what let 188 of
+ * 279 prod boxes bill around the clock; letting a box extend its own bill is
+ * the bug, not the feature.
+ *
+ * Best-effort and idempotent: a missed stamp can only ever UNDER-bill, which is
+ * the correct direction to fail.
+ */
+export async function markComputeSessionAlive(sandboxId: string, at = new Date()): Promise<void> {
+  if (!config.KORTIX_BILLING_INTERNAL_ENABLED) return;
+  await db
+    .update(sandboxComputeSessions)
+    .set({
+      metadata: sql`coalesce(${sandboxComputeSessions.metadata}, '{}'::jsonb) || ${JSON.stringify({ lastAliveAt: at.toISOString() })}::jsonb`,
+    })
+    .where(
+      and(
+        eq(sandboxComputeSessions.sandboxId, sandboxId),
+        isNull(sandboxComputeSessions.endedAt),
+      ),
+    );
+}
+
+/**
+ * Sandbox is being woken from a stopped state. Open a new row.
+ * Caller passes the current spec — spec may have changed if the project
+ * manifest was edited between the stop and the wake.
+ */
+export async function resumeComputeSession(opts: StartComputeOpts): Promise<string | null> {
+  return startComputeSession(opts);
+}
+
+/**
+ * Reopen metering for a hibernated sandbox being resumed in place (the
+ * stopped→active wake path). Reuses the spec from the sandbox's most recent
+ * window so the resumed compute bills exactly like the original run, without
+ * re-resolving the project manifest on the hot reopen path. No-op when billing
+ * is disabled / the account isn't per-seat / a row is already open
+ * (startComputeSession is idempotent on an open row).
+ */
+export async function reopenComputeForSandbox(
+  sandboxId: string,
+  accountId: string,
+  sessionId?: string | null,
+  actorUserId?: string | null,
+  provider?: ProviderName,
+): Promise<string | null> {
+  if (!config.KORTIX_BILLING_INTERNAL_ENABLED) return null;
+  const last = await getLatestComputeSession(sandboxId);
+  const spec: SandboxSpec = last
+    ? { cpuCores: last.cpuCores, memoryGb: last.memoryGb, diskGb: last.diskGb, gpuCount: last.gpuCount }
+    : { cpuCores: 2, memoryGb: 4, diskGb: 20, gpuCount: 0 };
+  return startComputeSession({
+    sandboxId,
+    accountId,
+    sessionId,
+    actorUserId,
+    provider: (last?.provider as ProviderName | undefined) ?? provider ?? 'daytona',
+    spec,
+  });
+}
+
+/**
+ * Sandbox is being permanently removed (restart / delete). Finalize the row.
+ */
+export async function endComputeSession(sandboxId: string): Promise<void> {
+  if (!config.KORTIX_BILLING_INTERNAL_ENABLED) return;
+  const row = await getOpenComputeSession(sandboxId);
+  if (!row) return;
+
+  await closeComputeWindow(row, 'finalized', new Date());
+}
+
+export interface ReconcileMissingComputeResult {
+  checked: number;
+  reconciled: number;
+  errors: number;
+}
+
+/**
+ * Reconciliation safety net for a close-without-reopen defect: a sandbox row
+ * can end up `status='active'` with no open `sandbox_compute_sessions` row
+ * behind it when a reopen hook (resume-in-place, provisioning finishing,
+ * in-place runtime recovery — see `resumeStoppedSandbox` /
+ * `openComputeSessionForSandbox` / `markInPlaceRuntimeRecoveryAccepted`) fires
+ * its `reopenComputeForSandbox`/`startComputeSession` call fire-and-forget
+ * (`void … .catch(warn)`): the sandbox row transition already committed by the
+ * time that call runs, so if it fails nothing ever retries the metering open
+ * and the box bills nothing for the rest of its life.
+ *
+ * This sweeps every `active` sandbox with no currently-open compute row and
+ * reopens one via `reopenComputeForSandbox`, which already applies the
+ * `accountMetersCompute` gate (no-op for `legacy` accounts — never reimplemented
+ * here) and reuses the sandbox's last known spec so a reconciled window bills
+ * at the same rate the sandbox always has. Idempotent: `startComputeSession`
+ * underneath is a no-op if a row already raced open between the SELECT below
+ * and this call. Bounded per pass. Deliberately does NOT back-bill — the
+ * reopened window starts accruing from `now`, exactly like every other reopen
+ * path in this file; any already-elapsed unmetered time is a business
+ * decision, not something this sweep silently charges for.
+ */
+/**
+ * Candidate query, exported so its predicate can be asserted directly rather
+ * than through a mock that reimplements the filtering.
+ *
+ * The `per_seat` inner join is load-bearing, not defence-in-depth: a `legacy`
+ * account can NEVER be metered (`startComputeSession` returns early), so every
+ * active legacy box matches "no open window" permanently. Without this filter an
+ * unordered `LIMIT` fills with legacy rows on every pass and the per-seat rows
+ * this sweep exists for are never reached — a no-op that costs a round-trip per
+ * row. The inner join also drops accounts with no `credit_accounts` row at all,
+ * which is the same fail-closed outcome as the `accountMetersCompute` gate below.
+ */
+export function selectMissingComputeCandidates(limit = RECONCILE_MISSING_BATCH_SIZE) {
+  return db
+    .select({
+      sandboxId: sessionSandboxes.sandboxId,
+      sessionId: sessionSandboxes.sessionId,
+      accountId: sessionSandboxes.accountId,
+      provider: sessionSandboxes.provider,
+      externalId: sessionSandboxes.externalId,
+    })
+    .from(sessionSandboxes)
+    .innerJoin(
+      creditAccounts,
+      and(
+        eq(creditAccounts.accountId, sessionSandboxes.accountId),
+        // Mirrors accountMetersCompute() — every metered billing model, not just
+        // per-seat. A model missing here silently stops being charged.
+        inArray(creditAccounts.billingModel, METERED_BILLING_MODELS),
+      ),
+    )
+    .leftJoin(
+      sandboxComputeSessions,
+      and(
+        eq(sandboxComputeSessions.sandboxId, sessionSandboxes.sandboxId),
+        isNull(sandboxComputeSessions.endedAt),
+      ),
+    )
+    .where(and(eq(sessionSandboxes.status, 'active'), isNull(sandboxComputeSessions.id)))
+    // Oldest sandbox first — an unordered LIMIT lets the planner's scan order
+    // crowd the same rows out of every batch forever (maintenance.ts:147 fixed
+    // exactly this once already; five sweeps still carried the bug).
+    .orderBy(asc(sessionSandboxes.createdAt))
+    .limit(limit);
+}
+
+export async function reconcileMissingComputeSessions(
+  limit = RECONCILE_MISSING_BATCH_SIZE,
+): Promise<ReconcileMissingComputeResult> {
+  if (!config.KORTIX_BILLING_INTERNAL_ENABLED) return { checked: 0, reconciled: 0, errors: 0 };
+
+  const rows = await selectMissingComputeCandidates(limit);
+
+  let reconciled = 0;
+  let errors = 0;
+  for (const row of rows) {
+    try {
+      // Liveness gate. Every stop path in this codebase closes billing FIRST and
+      // flips `session_sandboxes.status` second (session-lifecycle/stop.ts,
+      // sandbox-reaper.ts), so "active row, no open window" is ALSO exactly what a
+      // half-completed stop looks like. Opening a window on DB state alone would
+      // bill a box that is really stopped, and would fight
+      // `reconcileOrphanComputeSessions` — which settles such rows back down and
+      // pages via the BILLING INVARIANT VIOLATED monitor. Only reopen for a box the
+      // provider still reports as running.
+      if (!row.externalId) continue;
+      const status = await getProvider(row.provider as ProviderName).getStatus(row.externalId);
+      if (status !== 'running') continue;
+
+      const opened = await reopenComputeForSandbox(
+        row.sandboxId,
+        row.accountId,
+        row.sessionId,
+        null,
+        row.provider as ProviderName,
+      );
+      if (opened) reconciled += 1;
+    } catch (err) {
+      errors += 1;
+      console.error(
+        `[compute-metering] reconcile-missing failed for sandbox ${row.sandboxId}:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+
+  if (rows.length > 0) {
+    console.log('[compute-metering] reconciled missing compute windows', {
+      checked: rows.length,
+      reconciled,
+      errors,
+    });
+  }
+
+  return { checked: rows.length, reconciled, errors };
+}
+
+/**
+ * Cron entry point. Every 15 minutes: find sessions that have been billing for
+ * over an hour without a hook firing, settle a partial window. Prevents a
+ * missed close from accumulating uncharged compute indefinitely. Also runs the
+ * missing-compute-session reconciler (see `reconcileMissingComputeSessions`)
+ * in the same pass — the natural periodic hook for both safety nets.
+ */
+export async function tickRunningComputeCharges(): Promise<{ settled: number; reconciled: number }> {
+  if (!config.KORTIX_BILLING_INTERNAL_ENABLED) return { settled: 0, reconciled: 0 };
+  const cutoff = new Date(Date.now() - PARTIAL_BILL_INTERVAL_MS);
+  const stale = await findStaleActiveSessions(cutoff);
+  let settled = 0;
+  const now = new Date();
+  for (const row of stale) {
+    try {
+      await settleComputeWindow(row, now);
+      settled += 1;
+    } catch (err) {
+      console.error(`[compute-metering] tick failed for session ${row.id}:`, err);
+    }
+  }
+
+  const { reconciled } = await reconcileMissingComputeSessions().catch((err) => {
+    console.error('[compute-metering] reconcile-missing pass failed:', err);
+    return { checked: 0, reconciled: 0, errors: 0 };
+  });
+
+  return { settled, reconciled };
+}

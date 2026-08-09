@@ -1,0 +1,84 @@
+# ╔══════════════════════════════════════════════════════════════════════════════╗
+# ║  Supabase Local Development Configuration                                  ║
+# ║                                                                             ║
+# ║  Used by `supabase start` to spin up the local Supabase stack.             ║
+# ║  pg_cron and pg_net are built into Supabase's local postgres image —       ║
+# ║  no custom compilation needed (replaces services/postgres/Dockerfile).     ║
+# ║                                                                             ║
+# ║  Usage:                                                                     ║
+# ║    supabase start          (first time — pulls images, ~2 min)             ║
+# ║    supabase status         (show URLs, keys, ports)                        ║
+# ║    supabase db reset       (re-run migrations from scratch)                ║
+# ║    supabase stop           (stop all containers)                           ║
+# ╚══════════════════════════════════════════════════════════════════════════════╝
+
+project_id = "kortix-local"
+
+# ─── API (PostgREST) ─────────────────────────────────────────────────────────
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "kortix"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+# ─── Database ─────────────────────────────────────────────────────────────────
+[db]
+port = 54322
+major_version = 17
+
+[db.pooler]
+enabled = false
+
+# ─── Auth (GoTrue) ────────────────────────────────────────────────────────────
+[auth]
+enabled = true
+site_url = "http://localhost:3002"
+additional_redirect_urls = ["http://127.0.0.1:3002", "http://localhost:3002"]
+enable_signup = true
+
+[auth.email]
+enable_signup = true
+enable_confirmations = true
+
+[auth.email.template.magic_link]
+subject = "Your Kortix sign-in code"
+content_path = "./supabase/templates/magic-link.html"
+
+# GitHub OAuth — disabled for local dev without GitHub credentials.
+# To enable, set SUPABASE_AUTH_EXTERNAL_GITHUB_CLIENT_ID and
+# SUPABASE_AUTH_EXTERNAL_GITHUB_SECRET in the supabase CLI environment.
+[auth.external.github]
+enabled = false
+client_id = ""
+secret = ""
+redirect_uri = "http://127.0.0.1:54321/auth/v1/callback"
+
+# ─── Realtime ─────────────────────────────────────────────────────────────────
+[realtime]
+enabled = false
+
+# ─── Storage ──────────────────────────────────────────────────────────────────
+# Enabled for the public "avatars" bucket (profile pictures). See
+# migrations/00000000000060_avatars_storage_bucket.sql.
+[storage]
+enabled = true
+file_size_limit = "50MiB"
+
+# ─── Edge Functions ───────────────────────────────────────────────────────────
+[edge_runtime]
+enabled = false
+
+# ─── Studio (Dashboard UI) ───────────────────────────────────────────────────
+[studio]
+enabled = false
+port = 54323
+
+# ─── Inbucket (Email testing) ────────────────────────────────────────────────
+[inbucket]
+enabled = true
+port = 54324
+
+# ─── Analytics ────────────────────────────────────────────────────────────────
+[analytics]
+enabled = false
