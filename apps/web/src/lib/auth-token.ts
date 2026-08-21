@@ -52,6 +52,11 @@ function sleep(ms: number): Promise<void> {
  * Slow path: deduplicates concurrent calls into a single auth roundtrip.
  */
 export async function getSupabaseAccessToken(): Promise<string | null> {
+	// Local dev: return mock token synchronously so SDK calls work before auth hydrates
+	if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') && !process.env.ZED_AUTH_REQUIRED) {
+		return 'mock-dev-token';
+	}
+
 	// Installer/bootstrap flow: server actions may set auth cookies without a
 	// client-side Supabase session yet. Use an injected token until the client
 	// session hydrates.

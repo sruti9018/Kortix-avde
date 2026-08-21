@@ -23,6 +23,11 @@ const PROVIDER_COMPUTE_RATE_CARDS: Record<ProviderName, ProviderComputeRateCard>
     memoryPerGbSecond: 0.0000054,
     diskPerGbSecond: 0.000000036,
   },
+  local: {
+    cpuPerCoreSecond: 0,
+    memoryPerGbSecond: 0,
+    diskPerGbSecond: 0,
+  },
 };
 
 export function getProviderComputeRateCard(name: ProviderName): ProviderComputeRateCard {

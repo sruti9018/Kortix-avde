@@ -960,6 +960,13 @@ app.use('/v1/tunnel/*', async (c, next) => {
 });
 app.route('/v1/tunnel', tunnelApp);
 
+// Virtual Computer — proxies prompts to the local bytebot-agent for desktop control.
+{
+  const { virtualComputerApp } = await import('./routes/virtual-computer');
+  app.use('/v1/virtual-computer/*', combinedAuth);
+  app.route('/v1/virtual-computer', virtualComputerApp);
+}
+
 // Preview Proxy — unified route for sandbox HTTP access.
 // Pattern: /v1/p/{sandboxId}/{port}/* — sandboxId is the provider external ID,
 // resolved to a reachable upstream URL via the provider ingress contract.

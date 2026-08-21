@@ -359,7 +359,7 @@ function ModelRow({
             >
               <div className="flex items-center gap-2">
                 <EffortIcon value={val} className="size-3.5" />
-                <span>{val.charAt(0).toUpperCase() + val.slice(1)}</span>
+                <span>{val ? val.charAt(0).toUpperCase() + val.slice(1) : ''}</span>
               </div>
               {isSelected && currentEffort === val && (
                 <Check className="size-3.5 text-foreground shrink-0" />
@@ -470,18 +470,36 @@ export function ModelSelector({
     ...contract('config'),
   });
   const llmGatewayEnabled = isLlmGatewayEnabled(projectDetailQuery.data?.project);
+  // Treat the gateway as active if any enabled zed model is present — the API
+  // only returns zed provider entries when the operator endpoint is configured,
+  // so their presence proves operability even if the per-project feature flag
+  // hasn't been explicitly set (e.g. projects created before the flag existed).
+  const hasEnabledZedModel = useMemo(
+    () => models.some((m) => m.providerID === 'zed' && m.enabled !== false),
+    [models],
+  );
+  const gatewayActive = llmGatewayEnabled || hasEnabledZedModel;
   const baseModels = useMemo(() => {
-    return llmGatewayEnabled ? models : models.filter((m) => m.providerID !== 'zed');
-  }, [models, llmGatewayEnabled]);
+    return gatewayActive ? models : models.filter((m) => m.providerID !== 'zed');
+  }, [models, gatewayActive]);
 
   const availableSelectedModel = entitlementsPending
     ? selectedModel
     : resolveAvailableSelectedModel(selectedModel, isSelectableModel);
-  const current = baseModels.find(
+  const matchedCurrent = baseModels.find(
     (m) =>
       m.providerID === availableSelectedModel?.providerID &&
-      m.modelID === availableSelectedModel?.modelID,
+      (m.modelID === availableSelectedModel?.modelID ||
+        (m.providerID === 'zed' &&
+          (m.modelID.replace(/^openai\//, '') === availableSelectedModel?.modelID.replace(/^openai\//, '') ||
+            ((m.modelID === 'auto' || m.modelID === 'zed/auto') &&
+              (availableSelectedModel?.modelID === 'auto' || availableSelectedModel?.modelID === 'zed/auto'))))),
   );
+  const fallbackModel =
+    baseModels.find((m) => m.providerID === 'zed' && (m.modelID === 'zed/auto' || m.modelID === 'auto')) ??
+    baseModels.find((m) => m.providerID === 'zed') ??
+    baseModels[0];
+  const current = matchedCurrent ?? fallbackModel;
   const displayName = current?.modelName || unsetLabel;
 
   const effectiveProjectId = extrasProjectId ?? (projectId || undefined);
@@ -538,7 +556,7 @@ export function ModelSelector({
       { providerName: string; providerID: string; models: FlatModel[] }
     >();
     for (const m of visibleModels) {
-      const groupID = llmGatewayEnabled ? pickerGroupId(m) : m.providerID;
+      const groupID = gatewayActive ? pickerGroupId(m) : m.providerID;
       const existing = groups.get(groupID);
       if (existing) {
         existing.models.push(m);
@@ -549,7 +567,7 @@ export function ModelSelector({
           // "Zed" (opencode's raw provider name), which is exactly the
           // "every provider shows as Zed" bug. Label by the resolved real
           // provider id instead. See pickerGroupLabel's doc comment.
-          providerName: llmGatewayEnabled ? pickerGroupLabel(groupID, m) : m.providerName,
+          providerName: gatewayActive ? pickerGroupLabel(groupID, m) : m.providerName,
           models: [m],
         });
       }
@@ -564,7 +582,7 @@ export function ModelSelector({
       return a.providerName.localeCompare(b.providerName);
     });
     return entries;
-  }, [visibleModels, llmGatewayEnabled]);
+  }, [visibleModels, gatewayActive]);
 
   /**
    * The account default, lifted to the top of the list in its own section.
@@ -587,13 +605,13 @@ export function ModelSelector({
       (m) => m.providerID === ref.providerID && m.modelID === ref.modelID,
     );
     if (!model) return null;
-    const groupID = llmGatewayEnabled ? pickerGroupId(model) : model.providerID;
+    const groupID = gatewayActive ? pickerGroupId(model) : model.providerID;
     return {
       model,
       providerID: groupID,
-      providerName: llmGatewayEnabled ? pickerGroupLabel(groupID, model) : model.providerName,
+      providerName: gatewayActive ? pickerGroupLabel(groupID, model) : model.providerName,
     };
-  }, [defaultControls?.accountDefault, llmGatewayEnabled, visibleModels]);
+  }, [defaultControls?.accountDefault, gatewayActive, visibleModels]);
 
   const handleSelect = useCallback(
     (model: FlatModel) => {

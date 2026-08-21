@@ -17,14 +17,14 @@ project_id = "zed-local"
 # ─── API (PostgREST) ─────────────────────────────────────────────────────────
 [api]
 enabled = true
-port = 54321
+port = 5435
 schemas = ["public", "zed"]
 extra_search_path = ["public", "extensions"]
 max_rows = 1000
 
 # ─── Database ─────────────────────────────────────────────────────────────────
 [db]
-port = 54322
+port = 5434
 major_version = 17
 
 [db.pooler]
@@ -50,7 +50,7 @@ enable_confirmations = false
 enabled = true
 client_id = "env(SUPABASE_AUTH_EXTERNAL_GITHUB_CLIENT_ID)"
 secret = "env(SUPABASE_AUTH_EXTERNAL_GITHUB_SECRET)"
-redirect_uri = "http://127.0.0.1:54321/auth/v1/callback"
+redirect_uri = "http://127.0.0.1:5435/auth/v1/callback"
 
 # ─── Realtime ─────────────────────────────────────────────────────────────────
 [realtime]
@@ -70,12 +70,12 @@ enabled = false
 # ─── Studio (Dashboard UI) ───────────────────────────────────────────────────
 [studio]
 enabled = true
-port = 54323
+port = 5436
 
 # ─── Inbucket (Email testing) ────────────────────────────────────────────────
 [inbucket]
 enabled = true
-port = 54324
+port = 5437
 
 # ─── Analytics ────────────────────────────────────────────────────────────────
 [analytics]

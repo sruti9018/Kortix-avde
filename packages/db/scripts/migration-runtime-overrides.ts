@@ -11,11 +11,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const AUDIT_V2_MIGRATION = '20260807221200000_centralized_audit_v2.sql';
-const AUDIT_V2_SHA256 = '769b863ef0b62c4693e232cf102757ce3c3ee904f0f44c9aea450901a56e07f9';
+const AUDIT_V2_SHA256 = 'b08584852aa12b168c3bf24728b62edc65308fafd873fd551d2f1bbb1db1e8a0';
 const AUDIT_V2_TIMEOUT = "SET statement_timeout = '120s';";
 const AUDIT_V2_RUNTIME_TIMEOUT = "SET statement_timeout = '30min';";
 const REMOVE_LOCAL_DOCKER_MIGRATION = '20260807165721291_remove_local_docker_provider.sql';
-const REMOVE_LOCAL_DOCKER_SHA256 = 'e0cfc4b8df7598ee3dfb485606d264fa5b915fd03871873019bd0d005b9b120b';
+const REMOVE_LOCAL_DOCKER_SHA256 = '9b32f63024490a72c5893f150d72a9145b8ba642af521d51cea906719e6fbc3a';
 const REMOVE_LOCAL_DOCKER_INSERTION_POINT = `DROP TRIGGER IF EXISTS trg_session_sandbox_identity_immutable
   ON zed.session_sandboxes;--> statement-breakpoint
 

@@ -9,6 +9,9 @@ export interface NewSessionCreateInput {
   inherit_unbound?: boolean;
 }
 
+/** Sentinel slug for Virtual Computer mode — not a real sandbox template. */
+export const VIRTUAL_COMPUTER_SLUG = '__virtual_computer__';
+
 /**
  * Build the session-create payload from the composer's send options.
  *
@@ -29,7 +32,10 @@ export function buildNewSessionCreateInput(
   const input: NewSessionCreateInput = {};
   if (isMetaAgentName(options.agent)) {
     input.sandbox_slug = META_SANDBOX_SLUG;
-  } else if (options.sandbox_slug) {
+  } else if (options.sandbox_slug && options.sandbox_slug !== VIRTUAL_COMPUTER_SLUG) {
+    // Strip the virtual-computer sentinel — it is a UI-only flag and must not
+    // reach the session-create API. The sandbox stays at its project default.
+    // Virtual Computer mode is signaled via session metadata instead (see page.tsx).
     input.sandbox_slug = options.sandbox_slug;
   }
   if (options.agent) input.agent_name = options.agent;

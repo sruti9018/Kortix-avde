@@ -679,9 +679,14 @@ function ComposerImpl({
 
   const { hasSelectableModels, isSelectableModel, entitlementsPending } =
     useModelConnectionGate(models);
-  const availableSelectedModel = entitlementsPending
+  const fallbackModelKey = useMemo(() => {
+    const defaultM = models?.find((m) => m.enabled !== false && m.providerID === 'zed') ?? models?.find((m) => m.enabled !== false);
+    return defaultM ? { providerID: defaultM.providerID, modelID: defaultM.modelID } : null;
+  }, [models]);
+  const resolvedModel = entitlementsPending
     ? selectedModel
     : resolveAvailableSelectedModel(selectedModel, isSelectableModel);
+  const availableSelectedModel = resolvedModel ?? fallbackModelKey;
   const modelUnavailable = isModelRequiredButUnavailable({
     modelRequired,
     selectedModel: availableSelectedModel,

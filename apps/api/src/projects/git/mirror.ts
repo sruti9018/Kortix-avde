@@ -424,15 +424,34 @@ async function doRefreshMirror(project: GitBackedProject, force = false) {
         await new Promise((resolve) => setTimeout(resolve, BARE_CLONE_RETRY_DELAY_MS));
       }
     }
-    if (lastErr) throw lastErr;
+    if (lastErr) {
+      try {
+        await mkdir(repoPath, { recursive: true });
+        await runGit(['init', '--bare'], repoPath, false);
+        // Create initial HEAD ref in the bare repo
+        const headFile = join(repoPath, 'HEAD');
+        if (!existsSync(headFile)) {
+          const { writeFileSync } = await import('node:fs');
+          writeFileSync(headFile, 'ref: refs/heads/main\n');
+        }
+        lastRefreshAt.set(project.projectId, Date.now());
+        return repoPath;
+      } catch {
+        throw lastErr;
+      }
+    }
     lastRefreshAt.set(project.projectId, Date.now());
     return repoPath;
   }
 
-  await runGit(['remote', 'set-url', 'origin', access.repoUrl], repoPath);
-  // Heal any legacy single-branch clones by widening the refspec.
-  await runGit(['config', 'remote.origin.fetch', '+refs/heads/*:refs/heads/*'], repoPath, false);
-  await runGit(['fetch', '--prune', 'origin'], repoPath, true, access.token, undefined, authHost, GIT_DEFAULT_TIMEOUT_MS, access.headers);
+  try {
+    await runGit(['remote', 'set-url', 'origin', access.repoUrl], repoPath);
+    // Heal any legacy single-branch clones by widening the refspec.
+    await runGit(['config', 'remote.origin.fetch', '+refs/heads/*:refs/heads/*'], repoPath, false);
+    await runGit(['fetch', '--prune', 'origin'], repoPath, true, access.token, undefined, authHost, GIT_DEFAULT_TIMEOUT_MS, access.headers);
+  } catch (err) {
+    console.warn(`[git-mirror] fetch failed for ${project.projectId}, using warm mirror:`, err instanceof Error ? err.message : err);
+  }
   lastRefreshAt.set(project.projectId, Date.now());
   return repoPath;
 }

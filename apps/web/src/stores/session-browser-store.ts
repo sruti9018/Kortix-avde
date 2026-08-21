@@ -25,11 +25,17 @@ import { persist } from 'zustand/middleware';
  * here.
  */
 
-// 'actions' = tool calls · 'browser' = internal browser · 'explorer' = in-sandbox
-// file explorer + preview · 'terminal' = live PTY shell into the sandbox ·
-// 'files' = git changes for this session · 'audit' = governed-action trail +
-// pending approvals for this session.
-export type SessionPanelView = 'actions' | 'browser' | 'explorer' | 'terminal' | 'files' | 'audit';
+// 'actions' = tool calls · 'browser' = internal browser · 'desktop' = virtual desktop VNC ·
+// 'explorer' = in-sandbox file explorer + preview · 'terminal' = live PTY shell into the sandbox ·
+// 'files' = git changes for this session · 'audit' = governed-action trail + pending approvals.
+export type SessionPanelView =
+  | 'actions'
+  | 'browser'
+  | 'desktop'
+  | 'explorer'
+  | 'terminal'
+  | 'files'
+  | 'audit';
 
 /**
  * Resolve persisted panel state for the Advanced layout.
@@ -41,7 +47,13 @@ export type SessionPanelView = 'actions' | 'browser' | 'explorer' | 'terminal' |
  */
 export function normalizeSessionPanelLayoutView(view: unknown): SessionPanelView {
   if (view === 'files') return 'explorer';
-  if (view === 'browser' || view === 'explorer' || view === 'terminal' || view === 'audit') {
+  if (
+    view === 'browser' ||
+    view === 'desktop' ||
+    view === 'explorer' ||
+    view === 'terminal' ||
+    view === 'audit'
+  ) {
     return view;
   }
   return 'actions';

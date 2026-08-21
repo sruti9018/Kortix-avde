@@ -305,6 +305,23 @@ export class LocalProvider implements SandboxProvider {
       ];
       entry = candidates.find((c) => existsSync(c)) ?? candidates[1];
     }
+
+    // Detect opencode binary path for the daemon
+    let opencodeBinaryPath = process.env.ZED_OPENCODE_BINARY_PATH;
+    if (!opencodeBinaryPath) {
+      try {
+        const { execSync } = require('child_process');
+        const isWin = process.platform === 'win32';
+        if (isWin) {
+          const result = execSync('where.exe opencode', { encoding: 'utf-8', timeout: 5000 }).trim();
+          const lines = result.split(/\r?\n/).filter(Boolean);
+          opencodeBinaryPath = lines.find((l: string) => l.endsWith('.exe')) || lines.find((l: string) => l.endsWith('.cmd')) || lines[0] || null;
+        } else {
+          opencodeBinaryPath = execSync('command -v opencode', { encoding: 'utf-8', timeout: 5000 }).trim() || null;
+        }
+      } catch {}
+    }
+
     const logDir = join(sandbox.dir, '.zed-local');
     await mkdir(logDir, { recursive: true });
     const stdout = createWriteStream(join(logDir, 'daemon.stdout.log'), { flags: 'a' });
@@ -312,11 +329,13 @@ export class LocalProvider implements SandboxProvider {
 
     let stderrBuffer = '';
     const isWin = process.platform === 'win32';
-    const daemon = spawn(isWin ? 'bun.exe' : 'bun', ['run', '--hot', entry], {
+    const daemonEnv = { ...process.env, ...sandbox.env };
+    if (opencodeBinaryPath) daemonEnv.ZED_OPENCODE_BINARY_PATH = opencodeBinaryPath;
+    const daemon = spawn(isWin ? 'bun.exe' : 'bun', ['run', entry], {
       cwd: sandbox.dir,
-      env: { ...process.env, ...sandbox.env },
+      env: daemonEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
-      shell: isWin,
+      shell: false,
       windowsHide: true,
     });
     daemon.stdout?.pipe(stdout);

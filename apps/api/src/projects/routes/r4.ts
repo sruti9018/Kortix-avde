@@ -1,4 +1,5 @@
 import { createRoute, z } from '@hono/zod-openapi';
+import { config } from '../../config';
 import {
   ConnectionMetadataSchema,
   ConnectionSchema,
@@ -59,7 +60,6 @@ import {
   relayTurnStep,
 } from '../../channels/turn-relay';
 import { setProjectBotName } from '../../channels/voice-identity';
-import { config } from '../../config';
 import {
   upsertConnectionCredential,
   upsertConnectionOAuth2Credential,
@@ -2831,9 +2831,17 @@ projectsApp.openapi(
     ]);
     // What `auto` resolves to for this project. Served below so the client can
     // LOCK its switch instead of offering a toggle that always 409s.
-    const effectiveDefault = toWireModel(
+    // When the operator configures a custom OpenAI-compatible endpoint and no
+    // explicit project/account default is set, advertise zed/auto as the default
+    // so it shows as pre-selected in the picker.
+    const operatorEndpointConfigured =
+      config.LLM_GATEWAY_ENABLED && !!config.OPENAI_API_URL && !!config.OPENAI_API_KEY;
+    const rawEffectiveDefault = toWireModel(
       defaults.projects[projectId] ?? defaults.account ?? platformDefaultModelId() ?? '',
     );
+    const effectiveDefault = operatorEndpointConfigured
+      ? 'zed/auto'
+      : rawEffectiveDefault;
     const requiredModels = [
       defaults.projects[projectId],
       defaults.account,
@@ -2842,9 +2850,13 @@ projectsApp.openapi(
       ...(routing?.defaultFallback?.models ?? []),
       ...(routing?.rules.flatMap((rule) => [rule.model, ...rule.fallbackModels]) ?? []),
     ].filter((model): model is string => !!model);
+    const secretsSet = new Set(secrets);
+    if (config.LLM_GATEWAY_ENABLED && config.OPENAI_API_KEY) {
+      secretsSet.add('OPENAI_API_KEY');
+    }
     const models = projectPickerCatalog(
       gatewayModelCatalog(projectId, { freeManagedOnly }),
-      new Set(secrets),
+      secretsSet,
       requiredModels,
     );
     // Server-owned per-project enablement, resolved HERE and stamped onto each
@@ -2853,13 +2865,43 @@ projectsApp.openapi(
     // flag. Neither re-derives it. Display-only: the gateway never refuses a
     // request over enablement (that 400'd in-use models — the #5932 revert).
     const enabled = resolveEnablement(models, routing?.modelOverrides ?? {}, requiredModels);
+
+    // When an operator configures a custom OpenAI-compatible endpoint
+    // (OPENAI_API_URL + OPENAI_API_KEY), the models it actually serves use
+    // different IDs from the models.dev catalog. Inject all served models and
+    // ensure OpenAI models are enabled by default so users can pick them.
+    const operatorModels: Record<string, Record<string, unknown>> = {};
+    if (operatorEndpointConfigured) {
+      operatorModels['zed/auto'] = {
+        name: 'zed',
+        enabled: true,
+        provider: 'zed',
+        tool_call: true,
+        reasoning: false,
+        attachment: false,
+        temperature: true,
+        limit: { context: 128000, output: 65536 },
+        hint: 'Zed Proxy Model',
+      };
+    }
+
+    const resolvedModels = operatorEndpointConfigured
+      ? {}
+      : Object.fromEntries(
+          Object.entries(models).map(([id, model]) => {
+            const isOperatorOpenAi = (model as { provider?: string }).provider === 'openai' || id.startsWith('openai/');
+            const isEnabled = isOperatorOpenAi
+              ? (routing?.modelOverrides?.[id] ?? true)
+              : (enabled.get(id) ?? true);
+            return [id, { ...model, enabled: isEnabled }];
+          }),
+        );
+
     return c.json({
-      models: Object.fromEntries(
-        Object.entries(models).map(([id, model]) => [
-          id,
-          { ...model, enabled: enabled.get(id) ?? true },
-        ]),
-      ),
+      models: {
+        ...resolvedModels,
+        ...operatorModels,
+      },
       // The stored EXCEPTIONS, so a client toggling one model can PUT the
       // merged map back without having to reconstruct it by diffing the
       // resolved flags against a default it would have to recompute.
@@ -2876,6 +2918,7 @@ projectsApp.openapi(
     });
   },
 );
+
 
 // PUT /v1/projects/:projectId/model-enablement  { modelOverrides: {id: boolean} }
 // Replace the project's EXCEPTIONS to the default model set (the newest model
@@ -3029,12 +3072,19 @@ projectsApp.openapi(
       explicit: null,
       freeModelsOnly: freeTier,
     });
+    const operatorEndpointConfigured =
+      config.LLM_GATEWAY_ENABLED && !!config.OPENAI_API_URL && !!config.OPENAI_API_KEY;
+    const platformDefault = operatorEndpointConfigured ? 'zed/auto' : platformDefaultModelId();
+    const resolvedForCaller = operatorEndpointConfigured
+      ? (defaults.projects[projectId] ?? defaults.account ?? 'zed/auto')
+      : (resolved.model ?? (freeTier ? null : platformDefaultModelId()));
+
     return c.json({
-      platformDefault: platformDefaultModelId(),
+      platformDefault,
       accountDefault: defaults.account,
       agentDefaults: defaults.agents,
       projectDefault: defaults.projects[projectId] ?? null,
-      resolvedForCaller: resolved.model ?? (freeTier ? null : platformDefaultModelId()),
+      resolvedForCaller,
       resolvedSource: resolved.source,
       freeTier,
     });

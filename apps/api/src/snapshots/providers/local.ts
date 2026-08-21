@@ -4,7 +4,6 @@ import type {
   BuildSnapshotResult,
   ProviderState,
   SandboxProviderAdapter,
-  SnapshotView,
 } from './index';
 
 class LocalSnapshotAdapter implements SandboxProviderAdapter {
@@ -20,11 +19,11 @@ class LocalSnapshotAdapter implements SandboxProviderAdapter {
   }
 
   async getSnapshotState(_snapshotName: string): Promise<ProviderState> {
-    return 'ready';
+    return 'active';
   }
 
-  async listSnapshots(): Promise<SnapshotView[]> {
-    return [{ name: 'default', state: 'ready' }];
+  async listSnapshots(): Promise<Array<{ name: string }>> {
+    return [{ name: 'default' }];
   }
 
   async deleteSnapshot(_snapshotName: string): Promise<void> {

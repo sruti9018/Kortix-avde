@@ -20,16 +20,25 @@ export const SANDBOX_VERSION = process.env.SANDBOX_VERSION || 'unknown';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-export type SandboxProviderName = 'daytona' | 'platinum' | 'e2b';
+export type SandboxProviderName = 'daytona' | 'platinum' | 'e2b' | 'local';
 type InternalZedEnv = 'dev' | 'staging' | 'prod' | 'preview';
 
 // ─── Zod Helpers ────────────────────────────────────────────────────────────
 
 /** Optional string — defaults to empty string when missing or empty. */
-const optStr = z.string().optional().default('');
+const optStr = z
+  .string()
+  .optional()
+  .default('')
+  .transform((v) => (v.startsWith('encrypted:') ? '' : v));
 
 /** Optional string with a custom default value. */
-const optStrDefault = (def: string) => z.string().optional().default(def);
+const optStrDefault = (def: string) =>
+  z
+    .string()
+    .optional()
+    .default(def)
+    .transform((v) => (v.startsWith('encrypted:') ? def : v));
 
 /** Optional URL string with a custom default. Not required, just validated if present. */
 const optUrl = (def: string) =>
@@ -37,6 +46,7 @@ const optUrl = (def: string) =>
     .string()
     .optional()
     .default(def)
+    .transform((v) => (v.startsWith('encrypted:') ? def : v))
     .refine((v) => v === '' || /^https?:\/\//.test(v), { message: 'Must be a valid HTTP(S) URL' });
 
 /** Optional int with a default. */

@@ -40,11 +40,18 @@ function isPlainConfigSecret(s?: string): boolean {
 }
 
 export function pipedreamConfigured(): boolean {
-  return (
-    isPlainConfigSecret(config.PIPEDREAM_CLIENT_ID) &&
-    isPlainConfigSecret(config.PIPEDREAM_CLIENT_SECRET) &&
-    isPlainConfigSecret(config.PIPEDREAM_PROJECT_ID)
-  );
+  const id = config.PIPEDREAM_CLIENT_ID;
+  const secret = config.PIPEDREAM_CLIENT_SECRET;
+  const project = config.PIPEDREAM_PROJECT_ID;
+  if (!id || !secret || !project) return false;
+  if (
+    id.startsWith('encrypted:') ||
+    secret.startsWith('encrypted:') ||
+    project.startsWith('encrypted:')
+  ) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -502,10 +509,10 @@ export async function pipedreamCatalogPage(input: {
   limit?: number;
 }): Promise<PipedreamCatalogPage> {
   const limit = input.limit && input.limit > 0 ? Math.min(input.limit, 100) : CATALOG_PAGE_SIZE;
-  const { snapshot } = getCatalogSnapshot(crawlPage);
+  try {
+    const { snapshot } = getCatalogSnapshot(crawlPage);
 
-  if (!snapshot) {
-    try {
+    if (!snapshot) {
       const live = await browsePipedreamApps(input.q, input.cursor);
       return {
         apps: live.apps,
@@ -516,38 +523,38 @@ export async function pipedreamCatalogPage(input: {
         indexReady: false,
         excludedNoActions: 0,
       };
-    } catch (err) {
-      console.warn('[pipedream] live catalog fetch failed, returning empty catalog:', err);
-      return {
-        apps: [],
-        categories: [],
-        total: 0,
-        hasMore: false,
-        indexReady: false,
-        excludedNoActions: 0,
-      };
     }
+
+    const scoped = input.category
+      ? (snapshot.byCategory.get(input.category) ?? [])
+      : snapshot.apps;
+    const ranked = rankApps(scoped, input.q ?? '');
+    const page = pageOf(ranked, input.cursor, limit);
+
+    // Counted only for a search. While browsing, "1,264 apps you cannot use" is
+    // a number with nowhere to go.
+    const excludedNoActions = input.q ? rankApps(snapshot.withoutActions, input.q).length : 0;
+
+    return {
+      apps: page.items,
+      categories: snapshot.categories,
+      total: page.total,
+      ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+      hasMore: page.hasMore,
+      indexReady: true,
+      excludedNoActions,
+    };
+  } catch (err) {
+    console.error('[pipedream] catalog page fetch failed:', (err as Error)?.message || err);
+    return {
+      apps: [],
+      categories: [],
+      total: 0,
+      hasMore: false,
+      indexReady: false,
+      excludedNoActions: 0,
+    };
   }
-
-  const scoped = input.category
-    ? (snapshot.byCategory.get(input.category) ?? [])
-    : snapshot.apps;
-  const ranked = rankApps(scoped, input.q ?? '');
-  const page = pageOf(ranked, input.cursor, limit);
-
-  // Counted only for a search. While browsing, "1,264 apps you cannot use" is
-  // a number with nowhere to go.
-  const excludedNoActions = input.q ? rankApps(snapshot.withoutActions, input.q).length : 0;
-
-  return {
-    apps: page.items,
-    categories: snapshot.categories,
-    total: page.total,
-    ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
-    hasMore: page.hasMore,
-    indexReady: true,
-    excludedNoActions,
-  };
 }
 
 export interface PipedreamCatalogSection {
@@ -575,18 +582,23 @@ export async function pipedreamCatalogSections(input?: {
 }): Promise<{ sections: PipedreamCatalogSection[]; categories: CatalogCategory[]; indexReady: boolean }> {
   const perCategory = input?.perCategory && input.perCategory > 0 ? Math.min(input.perCategory, 24) : 6;
   const maxCategories = input?.maxCategories && input.maxCategories > 0 ? Math.min(input.maxCategories, 40) : 12;
-  const { snapshot } = getCatalogSnapshot(crawlPage);
+  try {
+    const { snapshot } = getCatalogSnapshot(crawlPage);
 
-  if (!snapshot) return { sections: [], categories: [], indexReady: false };
+    if (!snapshot) return { sections: [], categories: [], indexReady: false };
 
-  const sections = snapshot.categories.slice(0, maxCategories).map((category) => ({
-    key: category.key,
-    label: category.label,
-    total: category.count,
-    apps: (snapshot.byCategory.get(category.key) ?? []).slice(0, perCategory),
-  }));
+    const sections = snapshot.categories.slice(0, maxCategories).map((category) => ({
+      key: category.key,
+      label: category.label,
+      total: category.count,
+      apps: (snapshot.byCategory.get(category.key) ?? []).slice(0, perCategory),
+    }));
 
-  return { sections, categories: snapshot.categories, indexReady: true };
+    return { sections, categories: snapshot.categories, indexReady: true };
+  } catch (err) {
+    console.error('[pipedream] catalog sections fetch failed:', (err as Error)?.message || err);
+    return { sections: [], categories: [], indexReady: false };
+  }
 }
 
 /** Build the catalogue index now. Called at boot so the first user request

@@ -434,6 +434,8 @@ export function useOpenCodeLocal({
             ? modelStore.getSelectedModel(`${providerMode}:${currentAgent.name}`)
             : undefined,
         () => (currentAgent ? modelStore.getSelectedModel(currentAgent.name) : undefined),
+        () => modelStore.getSelectedModel(`${providerMode}:__default__`),
+        () => modelStore.getSelectedModel('__default__'),
       ),
     [currentAgent, sessionId, scopedSessionModelKey, providerMode, modelStore, getFirstValidModel],
   );
@@ -502,8 +504,12 @@ export function useOpenCodeLocal({
       }
 
       const next = model ?? fallbackModel;
-      if (currentAgent && next) {
-        modelStore.setSelectedModel(`${providerMode}:${currentAgent.name}`, next);
+      if (next) {
+        if (currentAgent) {
+          modelStore.setSelectedModel(`${providerMode}:${currentAgent.name}`, next);
+        }
+        modelStore.setSelectedModel(`${providerMode}:__default__`, next);
+        modelStore.setSelectedModel('__default__', next);
       }
       // Also persist per-session so the selection survives page reload
       if (scopedSessionModelKey && next) {

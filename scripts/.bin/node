@@ -1,0 +1,15 @@
+#!/bin/bash
+if [[ -n "$NODE_PATH" ]]; then
+  w_node_path=$(echo "$NODE_PATH" | sed 's|/mnt/c/|C:/|g' | tr ':' ';')
+  export NODE_PATH="$w_node_path"
+fi
+
+args=()
+for arg in "$@"; do
+  if [[ "$arg" =~ ^/mnt/c/(.*) ]]; then
+    args+=("C:/${BASH_REMATCH[1]}")
+  else
+    args+=("$arg")
+  fi
+done
+exec node.exe "${args[@]}"

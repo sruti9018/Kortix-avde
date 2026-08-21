@@ -1,4 +1,4 @@
-import { writeFileSync, readFileSync, existsSync, mkdirSync, openSync, unlinkSync } from 'node:fs'
+﻿import { writeFileSync, readFileSync, existsSync, mkdirSync, openSync, unlinkSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { agentEnvDirIsTmpfs, writeAgentEnvFile } from './agent-env-file'
@@ -30,9 +30,9 @@ import { repairOpencodeConfigDir } from './apple-double'
 import { ensureOpencodeConfigDeps } from './opencode-config-deps'
 import { ensureInjectedManagedSkills } from './injected-skills'
 // Converge `/usr/local/bin/zed` + the managed-skill overlay on the API this
-// sandbox talks to. Called at BOTH of `startSessionRuntime`'s readiness exits —
+// sandbox talks to. Called at BOTH of `startSessionRuntime`'s readiness exits â€”
 // which is also the warm-fork adoption path, since `adopt()` ends in
-// `startSessionRuntime` — so every way a session comes up reconciles once.
+// `startSessionRuntime` â€” so every way a session comes up reconciles once.
 // Strictly AFTER `bootMark('opencode-ready')` and never awaited: it adds zero
 // milliseconds to the readiness the API and the frontend poll for.
 import { scheduleRuntimeAssetsReconcile } from './runtime-assets'
@@ -94,7 +94,7 @@ async function main() {
   })
 
   // Bring the static web server up first. It only serves files off disk, so it
-  // has no dependency on repo materialization or opencode — starting it early
+  // has no dependency on repo materialization or opencode â€” starting it early
   // means previews work even while the agent is still booting, and a repo/
   // opencode failure never takes it down. Reachable via /proxy/<staticPort>.
   const staticWeb = startStaticWebServer(cfg.staticPort)
@@ -109,7 +109,7 @@ async function main() {
   }
 
   // Monitor box (docs/specs/2026-08-12-monitors.md D4). Same daemon, same
-  // image, same repo checkout — but it supervises the project's monitor
+  // image, same repo checkout â€” but it supervises the project's monitor
   // processes instead of opencode, and never starts an LLM at all.
   if (cfg.workload === 'monitor') {
     await runMonitorMode(cfg, bootTime, bootState, bootMark, staticWeb)
@@ -124,7 +124,7 @@ async function main() {
     })
   }
   // Make `git push`/`git fetch` against the project remote authenticate
-  // transparently from any shell the agent uses — no token juggling, no
+  // transparently from any shell the agent uses â€” no token juggling, no
   // askpass. Best-effort: a sandbox with no managed remote just skips it.
   try {
     await configureGitCredentialHelper(cfg, OPENCODE_HOME)
@@ -139,7 +139,7 @@ async function main() {
   // opencode`), so the repo MUST be materialized before we can resolve which
   // config dir opencode should launch with. Resolving before the clone always
   // missed the project's opencode.jsonc and silently fell back to the baked
-  // default dir — so the session ran with NO custom agents/plugins/commands
+  // default dir â€” so the session ran with NO custom agents/plugins/commands
   // and not even the project's `default_agent`. Clone first, then resolve.
   //
   // opencode is spawned AFTER the clone (not in parallel): OPENCODE_CONFIG_DIR
@@ -148,11 +148,11 @@ async function main() {
   // and opencode doesn't touch the workspace until its first request anyway.
   const projectEnv = createProjectEnvStore()
   if (!agentEnvDirIsTmpfs()) {
-    logger.error('[boot] /dev/shm is not tmpfs — agent secret file would persist to disk; check the sandbox runtime mount')
+    logger.error('[boot] /dev/shm is not tmpfs â€” agent secret file would persist to disk; check the sandbox runtime mount')
   }
   // Network-boundary secrets on a provider with no credential edge. Started
   // BEFORE the first writeAgentEnvFile below, because that file is how the
-  // proxy + CA variables reach the agent's shells — and before opencode spawns,
+  // proxy + CA variables reach the agent's shells â€” and before opencode spawns,
   // because the shim's port has to be listening by the time anything can make a
   // request. Returns null for the ordinary session that holds no boundary
   // secret; see src/egress-shim/index.ts.
@@ -160,9 +160,9 @@ async function main() {
   if (!writeAgentEnvFile(projectEnv)) {
     logger.error('[boot] failed to write agent secret env file; agent shells will lack project secrets')
   }
-  // ── Serve BEFORE doing any slow work ────────────────────────────────────
+  // â”€â”€ Serve BEFORE doing any slow work â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // The proxy (and with it /zed/health) used to bind only after the clone
-  // AND the opencode spawn, so a live VM answered nothing for ~9s — the API and
+  // AND the opencode spawn, so a live VM answered nothing for ~9s â€” the API and
   // frontend were blind for most of the boot and every readiness poll in that
   // window hit a closed port (measured 2026-07-25: VM up at 2.5s, first health
   // answer at 13s). Nothing about the proxy needs the repo: it already 503s
@@ -243,17 +243,19 @@ async function main() {
       })
     })
     opencode.reconfigure(cfg, opencodeConfigDir, projectEnv)
+    logger.info('[boot] calling opencode.start()')
     await opencode.start().catch((err) => {
       logger.warn('[boot] opencode.start() rejected', {
         err: err instanceof Error ? err.message : String(err),
       })
     })
+    logger.info('[boot] opencode.start() returned, state=' + opencode.getState())
     bootMark('opencode-spawned')
   }
 
   // If the image shipped without its baked catalog, opencode just booted on the
   // minimal model set (see loadGatewayCatalog). Repair the file in the
-  // background so the next opencode start has the full picker — deliberately
+  // background so the next opencode start has the full picker â€” deliberately
   // AFTER the spawn and without a restart, because the whole point is that a
   // ~400KB cross-region catalog fetch never gates a session boot again.
   if (catalogIsDegraded(process.env.ZED_LLM_CATALOG_FILE)) {
@@ -264,12 +266,15 @@ async function main() {
     servicePort: cfg.servicePort,
   })
 
-  if (bootState.repoMaterializationError) return
+  if (bootState.repoMaterializationError) {
+    logger.warn('[boot] repo materialization error; returning early', { error: bootState.repoMaterializationError })
+    return
+  }
 
   // Project-declared boot command (`[sandbox] on_boot` in zed.toml), e.g.
-  // `pnpm dev` — run it backgrounded once the repo is materialized + the proxy
+  // `pnpm dev` â€” run it backgrounded once the repo is materialized + the proxy
   // is up, so a session auto-starts its dev stack with zero manual steps. Best
-  // effort: a failure here never affects the agent runtime. Output → a log file
+  // effort: a failure here never affects the agent runtime. Output â†’ a log file
   // the agent/user can tail.
   void resolveSandboxOnBoot(cfg)
     .then((onBoot) => {
@@ -294,18 +299,18 @@ async function main() {
     .catch((err) => logger.warn('[boot] on_boot resolution failed', { err: (err as Error).message }))
 
   // Warm-SEED builder boot (autoClone but NO session): this VM is booted by
-  // Platinum's stateful-capture machinery to be snapshotted fully warm — repo
+  // Platinum's stateful-capture machinery to be snapshotted fully warm â€” repo
   // cloned, opencode up. Forked sessions land their real env (ZED_SESSION_ID,
   // tokens, branch) in /etc/pt-env via the host's reconfigure; the snapshot
   // resumes THIS process, so it must adopt that env itself: without this the
   // fork keeps the seed's baked tokens and stays on the default branch (caught
-  // live 2026-06-10 — forks answered health on `main` with the deriving
+  // live 2026-06-10 â€” forks answered health on `main` with the deriving
   // session's credentials). Become capture-ready here, but leave the session
   // runtime (initial session + event relay) to the adopting session.
   if ((process.env.ZED_SESSION_ID ?? '').trim() === '' && cfg.autoClone) {
     void (async () => {
       // Keep waiting as long as the platform's capture budget plausibly
-      // allows — a single bounded wait (20s) missed opencode by 4 seconds
+      // allows â€” a single bounded wait (20s) missed opencode by 4 seconds
       // once and the seed then NEVER wrote its pin, so every capture of that
       // template aborted at its 240s budget forever (caught live 2026-06-11).
       const deadline = Date.now() + 5 * 60_000
@@ -348,14 +353,15 @@ async function main() {
     return
   }
 
+  logger.info('[boot] about to start session runtime')
   void startSessionRuntime(opencode, cfg, bootState, bootMark)
 }
 
-// Adopt a forked session inside a warm-seed clone. The repo is already baked —
+// Adopt a forked session inside a warm-seed clone. The repo is already baked â€”
 // materializeRepo() takes its local-only branch (remote set-url + `checkout -B
 // <session>`), so adoption is ~100ms.
 // Trigger: ZED_SESSION_ID appearing in /etc/pt-env (the seed's own env
-// never contains it — platinum-seed.ts strips it from captureEnv).
+// never contains it â€” platinum-seed.ts strips it from captureEnv).
 function armSeedAdoption(
   opencode: ReturnType<typeof createOpencodeSupervisor>,
   server: ReturnType<typeof startProxy>,
@@ -370,13 +376,13 @@ function armSeedAdoption(
       const t0 = Date.now()
       reloadSessionEnv()
       const cfg2 = loadConfig()
-      // Re-arm the proxy with the session's tokens — the seed booted with the
+      // Re-arm the proxy with the session's tokens â€” the seed booted with the
       // deriving session's credentials, which must never serve this fork.
       server.reload(cfg2)
       bootState.initialOpenCodeSessionRequired =
         (process.env.ZED_INITIAL_PROMPT ?? '').trim().length > 0 ||
         (process.env.ZED_BOOTSTRAP_OPENCODE_SESSION ?? '').trim() === '1'
-      logger.info('[seed] adoption — initializing session', { trigger, branch: process.env.ZED_BRANCH_NAME })
+      logger.info('[seed] adoption â€” initializing session', { trigger, branch: process.env.ZED_BRANCH_NAME })
       try { await configureGlobalGitIdentity(cfg2, OPENCODE_HOME) } catch {}
       try { await configureGitCredentialHelper(cfg2, OPENCODE_HOME) } catch {}
       if (cfg2.autoClone) {
@@ -468,8 +474,8 @@ async function startSessionRuntime(
     )
   }
   // On (re)subscribe, reconcile the pinned root's last turn: if it already
-  // COMPLETED (idle) before this subscription was live — the fast-boot race,
-  // where a trivial first turn finishes inside the prompt→subscribe gap — relay
+  // COMPLETED (idle) before this subscription was live â€” the fast-boot race,
+  // where a trivial first turn finishes inside the promptâ†’subscribe gap â€” relay
   // a synthetic turn-end so the turn still finalizes. Idempotent: relayTurnEnd
   // dedups per completed turn, so the natural session.idle (if it wasn't dropped)
   // and this reconcile collapse to a single finalize; a reconnect after the turn
@@ -498,7 +504,7 @@ async function startSessionRuntime(
       opencode.markReady()
       bootMark('opencode-ready')
       logger.info('[boot] opencode ready via initial session', { opencodePid: opencode.getPid(), timeline: bootState.timeline })
-      // Persist the in-guest timeline now that this boot is complete — see
+      // Persist the in-guest timeline now that this boot is complete â€” see
       // boot-timeline-relay.ts. Fire-and-forget and once-guarded.
       relayBootTimelineToApi(bootState.timeline)
       scheduleRuntimeAssetsReconcile(cfg)
@@ -550,10 +556,10 @@ function reloadSessionEnv(paths: string[] = ['/etc/pt-env']): void {
 // failure just leaves the fallback catalog (LLM + tools still work via proxies).
 //
 // ENDPOINT CONTRACT (apps/api, to be added deliberately): GET ZED_LLM_CATALOG_URL with
-// `Authorization: Bearer <ZED_SANDBOX_TOKEN>` → `{ models: {...} }` ==
+// `Authorization: Bearer <ZED_SANDBOX_TOKEN>` â†’ `{ models: {...} }` ==
 // gatewayModelCatalog(projectId, userId). During seed capture there is NO live
 // sessionSandboxes row (it's a template build), and the token is a type='user'
-// account key, so the route must authorize by validateAccountToken→accountId/projectId,
+// account key, so the route must authorize by validateAccountTokenâ†’accountId/projectId,
 // NOT by the sandbox-row check clone-credential uses.
 async function prefetchSeedCatalog(cfg: Config): Promise<void> {
   const url = process.env.ZED_LLM_CATALOG_URL
@@ -575,7 +581,7 @@ async function prefetchSeedCatalog(cfg: Config): Promise<void> {
 }
 
 /**
- * Monitor mode — the box that watches things 24/7
+ * Monitor mode â€” the box that watches things 24/7
  * (docs/specs/2026-08-12-monitors.md D4).
  *
  * It shares the session boot exactly up to the repo checkout, because monitor
@@ -610,7 +616,7 @@ async function runMonitorMode(
   }
   bootMark('git-identity')
 
-  // The supervisor is constructed but NEVER started — it exists only because
+  // The supervisor is constructed but NEVER started â€” it exists only because
   // the proxy's route table is built around it. /zed/health answers without
   // touching opencode; every opencode route cleanly 503s, which is the honest
   // answer for a box that has no agent.
@@ -705,7 +711,7 @@ async function runWarmSeedMode(
   await ensureOpencodeConfigDeps(opencodeConfigDir).catch(() => {})
 
   // Warm-fork NO-RESTART path (opt-in ZED_LLM_HOTSWAP=1; stateful warm
-  // snapshots only — cold + Daytona never run it).
+  // snapshots only â€” cold + Daytona never run it).
   // Start the localhost LLM credential proxy, and optionally the Connector proxy
   // used by the compatibility MCP face. The agent-facing Connector path is the
   // `zed connectors` CLI, which reads live env on each shell command and does
@@ -717,7 +723,7 @@ async function runWarmSeedMode(
     const llmUrl = startLlmProxy(llmPort)
     if (llmUrl) {
       // Seen by buildOpencodeConfigContent (via process.env) at the seed spawn
-      // below → provider.zed routes through the proxy.
+      // below â†’ provider.zed routes through the proxy.
       process.env.ZED_LLM_PROXY_URL = llmUrl
       bootMark('seed-llm-proxy-started')
       logger.info('[seed] llm hot-swap proxy up; seed bakes proxied gateway provider', { llmUrl })
@@ -734,9 +740,9 @@ async function runWarmSeedMode(
     // Catalog prefetch (best-effort): the seed is tokenless and can't hit the
     // gateway /models, so fetch the FULL org catalog from an apps/api endpoint
     // authed by the sandbox token and write it to ZED_LLM_CATALOG_FILE BEFORE
-    // opencode spawns → the seed bakes the FULL model picker, not the ~11-model
+    // opencode spawns â†’ the seed bakes the FULL model picker, not the ~11-model
     // fallback. No-op unless ZED_LLM_CATALOG_URL is wired (see report for the
-    // endpoint contract); any failure → fallback models (LLM + tools still work).
+    // endpoint contract); any failure â†’ fallback models (LLM + tools still work).
     await prefetchSeedCatalog(cfg).catch((err) =>
       logger.warn('[seed] catalog prefetch failed; seed uses fallback models', { err: (err as Error).message }),
     )
@@ -776,7 +782,7 @@ async function runWarmSeedMode(
   // and pre-create + pin the root session, so the frozen image has opencode
   // genuinely 'ok' for /workspace AND a listed root session. The platinum
   // capture condition gates on the pin file existing, so the snapshot is taken
-  // only AFTER this — making forks resume with runtime-ready instant and the
+  // only AFTER this â€” making forks resume with runtime-ready instant and the
   // backend ensure resolving 'healed' (no first-session init). Only when a seed
   // (scaffold OR real project repo) materialized; otherwise capture cannot be pinned.
   if (materialized) {
@@ -816,13 +822,13 @@ async function runWarmSeedMode(
       // The fork's REAL session env has just landed. A warm seed never started
       // an egress shim (runWarmSeedMode returns long before the boot path that
       // does), so a forked session holding a network-boundary secret would
-      // otherwise get none — its requests would leave uncredentialed and the
+      // otherwise get none â€” its requests would leave uncredentialed and the
       // upstream 401 would look like a bad secret. Start it here, BEFORE
       // writeAgentEnvFile, because that file is how the proxy + CA variables
       // reach the agent's shells.
       //
       // Deliberately after reloadSessionEnv(): starting earlier would arm the
-      // shim with the DERIVING session's token and project id — the same class
+      // shim with the DERIVING session's token and project id â€” the same class
       // of bug as the 2026-06-10 incident where forks answered health on main
       // with the deriving session's credentials.
       await startEgressShim()
@@ -893,7 +899,7 @@ async function runWarmSeedMode(
       // NO-RESTART fast path (opt-in, stateful warm-fork only): the seed baked a
       // session-independent opencode config routed through the localhost LLM +
       // connector proxies, so inject the per-session tokens LIVE and reuse the
-      // already-warm opencode — skipping the ~8s restart. Engages only when
+      // already-warm opencode â€” skipping the ~8s restart. Engages only when
       // hot-swap is on, the LLM proxy is up + the seed baked the proxied provider
       // (ZED_LLM_PROXY_URL set), opencode is currently healthy, and the repo
       // materialized cleanly. Anything missing falls through to restart.
@@ -949,35 +955,35 @@ async function runWarmSeedMode(
 // initial prompt. IDEMPOTENT across daemon/opencode restarts: a restart (e.g.
 // the daemon OOM-killed during a heavy install, then relaunched by the runtime)
 // re-runs this. The old version unconditionally POSTed a NEW root and
-// re-delivered the whole prompt — leaving the pre-restart root orphaned
+// re-delivered the whole prompt â€” leaving the pre-restart root orphaned
 // mid-turn (a `bash[running]` part that never completes) and the task running
 // twice. That orphan, plus a null DB pin, is exactly what stranded the web +
 // Slack on a dead turn (the 2026-06-15 spinner incident). Now we:
 //   1. REUSE the existing canonical root if opencode already holds one
-//      (pin file → else most-recently-active root, mirroring the server),
+//      (pin file â†’ else most-recently-active root, mirroring the server),
 //   2. abort an interrupted turn on the reused root so its stream finalizes
 //      instead of spinning forever, and
 //   3. deliver the initial prompt at most once (only to a root with no
-//      messages yet) — never re-running a task whose side effects already ran.
+//      messages yet) â€” never re-running a task whose side effects already ran.
 // It also reports the canonical root to apps/api so the durable DB pin is set
 // server-side at bootstrap, with no dependency on a browser ever opening it.
 //
 // T12: (1) and (3) above both trusted a message-list read that can
-// itself fail — non-2xx, or the 5s timeout a cold post-resume opencode
-// routinely hits — collapsing "could not tell" into "no messages", which
+// itself fail â€” non-2xx, or the 5s timeout a cold post-resume opencode
+// routinely hits â€” collapsing "could not tell" into "no messages", which
 // re-delivers `prompt` into a live conversation. `RootInspection.known` closes
 // that: an unconfirmed read never delivers and never counts as orphaned (see
 // `initialPromptAlreadyDelivered`, `isTurnStillOrphaned`). Separately, a
 // `waitForRootList` timeout with a prior pin no longer falls through to
-// creating (and pinning) a brand-new root — see `resolveExistingRoot`'s
-// `defer` outcome — which was the SAME spinner-incident shape one layer up:
+// creating (and pinning) a brand-new root â€” see `resolveExistingRoot`'s
+// `defer` outcome â€” which was the SAME spinner-incident shape one layer up:
 // timeout read as "no roots" instead of "opencode is just slow".
 //
 // T22: `hasMessages` alone is not enough. OpenCode's `session.revert` is a
-// STAGED pointer — nothing is deleted until the next prompt, from ANY
+// STAGED pointer â€” nothing is deleted until the next prompt, from ANY
 // producer, commits the truncation. A commit can truncate the reused root
 // all the way back to zero messages, and `initialPromptAlreadyDelivered`
-// reads that exactly like "never delivered" — re-running `prompt` (the
+// reads that exactly like "never delivered" â€” re-running `prompt` (the
 // original task kickoff) into a session the user was mid-rewind on. A prior
 // pin for this sandbox is stronger evidence than message count: it proves
 // `maybeCreateInitialOpencodeSession` already ran to a delivery decision on
@@ -1002,41 +1008,41 @@ async function maybeCreateInitialOpencodeSession(
   const workspace = process.env.ZED_WORKSPACE || '/workspace'
 
   // `opencode-session-created` used to be ONE mark covering opencode's entire
-  // cold start plus every bootstrap round-trip — 4.7s (Daytona) / 12.0s
+  // cold start plus every bootstrap round-trip â€” 4.7s (Daytona) / 12.0s
   // (Platinum) at p50, and completely unattributable. These sub-marks split it:
-  //   opencode-answering  → opencode's own cold start (runtime + config +
+  //   opencode-answering  â†’ opencode's own cold start (runtime + config +
   //                         provider init + per-directory project init)
-  //   opencode-root-ready → resolving/creating this session's root
-  //   event-loop-connected→ the SSE subscribe we hold the first turn on
-  //   opencode-session-created (existing) → first prompt delivered
+  //   opencode-root-ready â†’ resolving/creating this session's root
+  //   event-loop-connectedâ†’ the SSE subscribe we hold the first turn on
+  //   opencode-session-created (existing) â†’ first prompt delivered
   // A big opencode-answering means the fix is in the image (pre-booted
   // opencode); a big root-ready means it's our bootstrap.
   // Captured BEFORE this boot writes its own pin below, so it reflects only
-  // what a PRIOR boot of this sandbox left behind — see the T22 note above.
+  // what a PRIOR boot of this sandbox left behind â€” see the T22 note above.
   const priorPin = readPinnedOpencodeSessionId()
   // F1: likewise captured BEFORE this boot could possibly write its own
-  // marker (delivery, below, hasn't happened yet) — reflects only a PRIOR
+  // marker (delivery, below, hasn't happened yet) â€” reflects only a PRIOR
   // boot's successful delivery, never this one's own pending write.
   const priorDeliveredMarker = readInitialPromptDeliveredMarker()
   const resolved = await resolveExistingRoot(baseUrl, workspace, priorPin)
   bootMark('opencode-answering')
   if (resolved.status === 'defer') {
     // opencode never answered the root list within the deadline, and a prior
-    // root IS pinned — see `resolveExistingRoot`'s `defer` outcome. Creating
+    // root IS pinned â€” see `resolveExistingRoot`'s `defer` outcome. Creating
     // (and pinning) a fresh root here would risk orphaning that conversation
-    // under a competing one — the exact 2026-06-15 spinner-incident shape (see
+    // under a competing one â€” the exact 2026-06-15 spinner-incident shape (see
     // the comment above this function). Leave `bootState.initialOpenCodeSessionId`
     // unset and return: boot falls through to the `waitForOpencodeReady`
     // fallback path below instead of the initial-session fast path, and
     // nothing here touches the existing root or delivers `prompt` anywhere.
     logger.warn(
-      '[boot] deferring initial opencode session setup — opencode did not answer in time and a prior root is pinned',
+      '[boot] deferring initial opencode session setup â€” opencode did not answer in time and a prior root is pinned',
     )
     return
   }
   let existing = resolved.status === 'found' ? resolved.root : null
   // Warm-fork de-collision: a CoW-forked sandbox inherits the snapshot's single
-  // pinned root, so `existing` here is the SHARED seed root — every fork would
+  // pinned root, so `existing` here is the SHARED seed root â€” every fork would
   // otherwise resolve the same opencode session id and their chats bleed together
   // (the client keys all message state by that id). Rotate onto a fresh
   // per-session root EXACTLY ONCE by ignoring the seed root here; the marker is
@@ -1063,7 +1069,7 @@ async function maybeCreateInitialOpencodeSession(
     // A turn interrupted by the restart left a part stuck "running"; finalize it
     // so a client streaming this root sees the turn end instead of spinning. A
     // turn that already carries `info.error` was already finalized by a prior
-    // abort (see `isTurnStillOrphaned`) — re-aborting it here is exactly the
+    // abort (see `isTurnStillOrphaned`) â€” re-aborting it here is exactly the
     // repeated-abort-on-every-boot bug this guard exists to prevent.
     if (
       isTurnStillOrphaned(existing) &&
@@ -1087,7 +1093,7 @@ async function maybeCreateInitialOpencodeSession(
   pinOpencodeSessionFile(sessionId)
   if (rotateOffSeedRoot) {
     // This fork now owns `sessionId` (pinned above): retire the one-shot marker
-    // and drop the orphaned shared seed root (best-effort — the pin is
+    // and drop the orphaned shared seed root (best-effort â€” the pin is
     // authoritative, so cleanup failing never reintroduces the collision).
     clearSeedBakedMarker()
     if (seedBakedId && seedBakedId !== sessionId) {
@@ -1096,7 +1102,7 @@ async function maybeCreateInitialOpencodeSession(
   }
   bootState.initialOpenCodeSessionId = sessionId
   bootMark('opencode-root-ready')
-  // Set the durable DB pin server-side now — Slack/trigger/cron sessions that no
+  // Set the durable DB pin server-side now â€” Slack/trigger/cron sessions that no
   // browser ever opens otherwise kept a null pin, which forced a lazy resolution
   // that could land on the wrong root.
   void relayBootstrapPinToApi(sessionId)
@@ -1104,7 +1110,7 @@ async function maybeCreateInitialOpencodeSession(
   if (prompt && !alreadyDelivered) {
     // Hold the first turn until the /event subscription is live so a fast
     // trivial turn can't reach session.idle in an unsubscribed gap. Bounded so a
-    // stuck subscribe never blocks boot — the reconcile-on-connect backstop still
+    // stuck subscribe never blocks boot â€” the reconcile-on-connect backstop still
     // finalizes a turn that finishes before the (late) subscribe. The timer is
     // cleared when `connected` wins so it never dangles holding the event loop.
     if (eventLoopConnected) {
@@ -1123,7 +1129,7 @@ async function maybeCreateInitialOpencodeSession(
       buildInitialPromptBody(prompt),
     )
     // F1: written ONLY after delivery actually succeeded (an exception above
-    // skips this line) — the durable receipt `reusedRootAlreadyDelivered`
+    // skips this line) â€” the durable receipt `reusedRootAlreadyDelivered`
     // trusts unconditionally on every later boot of this sandbox.
     markInitialPromptDelivered()
     logger.info('[boot] initial prompt delivered', { sessionId })
@@ -1140,7 +1146,7 @@ async function maybeCreateInitialOpencodeSession(
  *
  * A turn ends only when opencode emits `session.idle`/`session.error`. A killed
  * or crashed opencode emits neither, so the last assistant message stays
- * incomplete and every client streaming it spins — indefinitely, because the
+ * incomplete and every client streaming it spins â€” indefinitely, because the
  * supervisor's respawn brings the box back without ever closing that turn.
  *
  * Boot already did exactly this when it adopted a root whose last turn never
@@ -1158,17 +1164,17 @@ export async function finalizeOrphanedTurn(
 ): Promise<boolean> {
   const inspection = await inspectRoot(baseUrl, workspace, sessionId)
   if (!inspection.known) {
-    // Could not read this root's message state at all — see
+    // Could not read this root's message state at all â€” see
     // `RootInspection.known`. Never treat "could not tell" as orphaned.
     logger.warn('[boot] could not read root message state; not treating turn as orphaned', { sessionId })
     return false
   }
   // Covers both "the turn already finished" and "the turn already carries an
-  // error from a prior finalize" — see `isTurnStillOrphaned`. The latter is
+  // error from a prior finalize" â€” see `isTurnStillOrphaned`. The latter is
   // what makes this idempotent across repeated boots/respawns over the same
   // stuck turn: an already-errored turn is never re-aborted.
   if (!isTurnStillOrphaned(inspection)) return false
-  // Never abort a turn that is merely still being written — see
+  // Never abort a turn that is merely still being written â€” see
   // confirmTurnOrphaned. This is the difference between closing a turn its
   // opencode took to the grave and interrupting one that was about to finish.
   if (!(await confirmTurnOrphaned(baseUrl, workspace, sessionId, inspection))) return false
@@ -1187,12 +1193,12 @@ function pinOpencodeSessionFile(sessionId: string): void {
 }
 
 /**
- * F1: durable proof that `deliverInitialOpenCodePrompt` actually SUCCEEDED —
+ * F1: durable proof that `deliverInitialOpenCodePrompt` actually SUCCEEDED â€”
  * not just that boot intended to deliver it. `OPENCODE_SESSION_PIN_PATH` is
  * written BEFORE delivery (see `pinOpencodeSessionFile` above, called ahead
  * of the delivery call at this function's call site), with an up-to-10s
  * `eventLoopConnected` wait in between. A daemon crash in that window leaves
- * the pin behind but never delivers — a bare-pin check alone would then read
+ * the pin behind but never delivers â€” a bare-pin check alone would then read
  * every future boot as "already delivered" and silence the session forever
  * (see `reusedRootAlreadyDelivered`). This marker is written ONLY after
  * `deliverInitialOpenCodePrompt` returns successfully, right next to the pin,
@@ -1204,7 +1210,7 @@ const OPENCODE_INITIAL_PROMPT_DELIVERED_PIN_PATH = join(
 )
 
 /** Best-effort read of the F1 delivery marker. False (never true-by-accident)
- *  on any read failure — the same "unknown reads never skip delivery" bias as
+ *  on any read failure â€” the same "unknown reads never skip delivery" bias as
  *  the rest of this gate; see `reusedRootAlreadyDelivered`. */
 function readInitialPromptDeliveredMarker(): boolean {
   try {
@@ -1215,7 +1221,7 @@ function readInitialPromptDeliveredMarker(): boolean {
 }
 
 /** Best-effort write of the F1 delivery marker. Directory already exists by
- *  the time this runs — `pinOpencodeSessionFile` (called earlier in the same
+ *  the time this runs â€” `pinOpencodeSessionFile` (called earlier in the same
  *  boot) already created it. */
 function markInitialPromptDelivered(): void {
   try {
@@ -1246,7 +1252,7 @@ function readSeedBakedSessionId(): string | null {
   }
 }
 
-/** One-shot: a fork has taken its OWN root, so retire the marker — later daemon
+/** One-shot: a fork has taken its OWN root, so retire the marker â€” later daemon
  *  restarts then reuse the fork's root via the normal idempotent reuse path. */
 function clearSeedBakedMarker(): void {
   try {
@@ -1266,7 +1272,7 @@ async function deleteOpencodeSession(baseUrl: string, workspace: string, session
       { method: 'DELETE', signal: AbortSignal.timeout(3_000) },
     )
   } catch {
-    /* orphan is harmless — the fork's own pinned root is authoritative */
+    /* orphan is harmless â€” the fork's own pinned root is authoritative */
   }
 }
 
@@ -1274,13 +1280,13 @@ interface ExistingRoot {
   id: string
   hasMessages: boolean
   lastTurnIncomplete: boolean
-  /** See `RootInspection.lastTurnHasError` — an errored turn is already
+  /** See `RootInspection.lastTurnHasError` â€” an errored turn is already
    *  finalized and must not be re-aborted. */
   lastTurnHasError: boolean
   /** Carried through so the orphan re-check can tell the same unfinished turn
    *  from a different one that started since. */
   lastMessageId: string | null
-  /** See `RootInspection.known` — false when the read that produced the rest
+  /** See `RootInspection.known` â€” false when the read that produced the rest
    *  of this shape failed. `hasMessages`/`lastTurnIncomplete`/`lastTurnHasError`
    *  are meaningless in that case (all defaulted `false`); callers must branch
    *  on `known` before trusting them. */
@@ -1288,7 +1294,7 @@ interface ExistingRoot {
 }
 
 /** What `resolveExistingRoot` learned, and what the caller may safely do about
- *  it — see the function doc for the three outcomes. Exported for tests. */
+ *  it â€” see the function doc for the three outcomes. Exported for tests. */
 export type ExistingRootResult =
   | { status: 'found'; root: ExistingRoot }
   | { status: 'create' }
@@ -1300,15 +1306,15 @@ export type ExistingRootResult =
  * exists as a root), else the most-recently-active root.
  *
  * Three outcomes:
- *   - `found`  — a root exists. `root.known` says whether its message state
+ *   - `found`  â€” a root exists. `root.known` says whether its message state
  *     could actually be read (see `ExistingRoot.known`).
- *   - `create` — opencode answered and genuinely holds no root, OR opencode
+ *   - `create` â€” opencode answered and genuinely holds no root, OR opencode
  *     never answered within the deadline AND nothing is pinned (a pinless
- *     cold boot — there is no conversation to orphan). Safe to create the
+ *     cold boot â€” there is no conversation to orphan). Safe to create the
  *     first root, same as before.
- *   - `defer`  — opencode never answered the root list within the deadline
+ *   - `defer`  â€” opencode never answered the root list within the deadline
  *     AND a prior root IS pinned. Creating (and pinning) a fresh root here
- *     would risk orphaning that conversation under a competing one — opencode
+ *     would risk orphaning that conversation under a competing one â€” opencode
  *     may just be slow (a cold post-resume opencode routinely takes longer
  *     than this deadline). The caller must not create or pin anything; see
  *     the 2026-06-15 spinner-incident comment above
@@ -1316,7 +1322,7 @@ export type ExistingRootResult =
  *
  * `priorPin`/`rootListDeadlineMs` default to the real pin file / 20s deadline
  * in production and are overridable so tests can exercise the `defer` branch
- * without a 20s wait or a real pin file — same pattern as
+ * without a 20s wait or a real pin file â€” same pattern as
  * `opencodeTurnInFlight` in opencode-turn-state.ts.
  */
 async function resolveExistingRoot(
@@ -1326,15 +1332,15 @@ async function resolveExistingRoot(
   rootListDeadlineMs = 20_000,
 ): Promise<ExistingRootResult> {
   // Wait for a DEFINITIVE answer from opencode before deciding. Treating a slow
-  // boot as "no roots" would create a duplicate on restart — the exact bug we're
-  // killing — so only conclude "create a fresh root" once opencode has actually
+  // boot as "no roots" would create a duplicate on restart â€” the exact bug we're
+  // killing â€” so only conclude "create a fresh root" once opencode has actually
   // answered with an empty list (or never answers within the deadline, and
-  // there is no prior pin to protect — see `defer` above).
+  // there is no prior pin to protect â€” see `defer` above).
   const roots = await waitForRootList(baseUrl, workspace, rootListDeadlineMs)
   if (!roots) {
     if (priorPin) {
       logger.warn(
-        '[boot] opencode did not answer the root list within the deadline; a prior root is pinned — deferring instead of creating a competing root',
+        '[boot] opencode did not answer the root list within the deadline; a prior root is pinned â€” deferring instead of creating a competing root',
         { priorPin },
       )
       return { status: 'defer' }
@@ -1369,7 +1375,7 @@ interface RootLite { id: string; created: number; updated: number }
 
 /** Poll opencode's session list until it answers definitively (reachable),
  *  returning the roots it holds (possibly `[]`). Null only if opencode never
- *  became reachable within the deadline — so the caller never mistakes a slow
+ *  became reachable within the deadline â€” so the caller never mistakes a slow
  *  boot for an empty workspace and creates a duplicate root. */
 async function waitForRootList(
   baseUrl: string,
@@ -1386,7 +1392,7 @@ async function waitForRootList(
 }
 
 /** List opencode ROOT sessions (no parentID). Returns null when opencode is not
- *  reachable yet — distinct from `[]` (reachable, no sessions). */
+ *  reachable yet â€” distinct from `[]` (reachable, no sessions). */
 async function listOpencodeRoots(baseUrl: string, workspace: string): Promise<RootLite[] | null> {
   try {
     const res = await fetch(`${baseUrl}/session?directory=${encodeURIComponent(workspace)}`, {
@@ -1428,7 +1434,7 @@ interface RootInspection {
   lastTurnIncomplete: boolean
   /** `info.error` is present on the last message. A prior `/abort` (or opencode
    *  itself) already stamped this turn with an AbortError/MessageAbortedError
-   *  without ever stamping `time.completed` — so it is already finalized, not
+   *  without ever stamping `time.completed` â€” so it is already finalized, not
    *  orphaned. Re-aborting it would only re-emit the same `message.updated`/
    *  `session.error` to every client watching, re-rendering "Interrupted" for a
    *  turn that already ended. See `isTurnStillOrphaned`. */
@@ -1437,7 +1443,7 @@ interface RootInspection {
    *  unfinished" from "a different turn has since started". */
   lastMessageId: string | null
   /**
-   * False when the read failed — opencode unreachable, non-2xx, the 5s
+   * False when the read failed â€” opencode unreachable, non-2xx, the 5s
    * timeout a cold post-resume opencode routinely hits, or an unparseable
    * response. Mirrors `RootInspection.known` in opencode-turn-state.ts (same
    * shape, same reason): without it, "genuinely no messages" and "could not
@@ -1445,21 +1451,21 @@ interface RootInspection {
    * re-delivers the initial prompt into a live conversation (boot's
    * reused-root path) or re-aborts a turn nobody actually confirmed was dead
    * (`finalizeOrphanedTurn`). Every other field on this shape is meaningless
-   * when `known` is false — callers must check `known` first. See T12.
+   * when `known` is false â€” callers must check `known` first. See T12.
    */
   known: boolean
 }
 
 /**
  * Single source of truth for "is this turn still eligible to be aborted as
- * orphaned?" — incomplete AND not already carrying an error. Every finalize
+ * orphaned?" â€” incomplete AND not already carrying an error. Every finalize
  * path (boot's reused-root check, `finalizeOrphanedTurn`'s unplanned-respawn
  * check, and the settle re-check inside `confirmTurnOrphaned`) must route
  * through this instead of reading `lastTurnIncomplete` directly, so the error
  * guard cannot drift out of sync between them.
  *
  * `known: false` (the read failed) is never orphaned. We could not confirm
- * anything, so we must not abort a turn that might still be running — the
+ * anything, so we must not abort a turn that might still be running â€” the
  * gate every caller here relies on. See `RootInspection.known`.
  */
 function isTurnStillOrphaned(inspection: {
@@ -1472,11 +1478,11 @@ function isTurnStillOrphaned(inspection: {
 }
 
 /**
- * Has the initial prompt already reached this root — or must we assume so?
+ * Has the initial prompt already reached this root â€” or must we assume so?
  *
  * `known: false` means the read that would answer this failed (see
- * `RootInspection.known`). Treating that as "no messages" — the bug this
- * closes — reads as "never delivered" and re-delivers `prompt` into a
+ * `RootInspection.known`). Treating that as "no messages" â€” the bug this
+ * closes â€” reads as "never delivered" and re-delivers `prompt` into a
  * conversation that may already have it. Assuming delivered instead costs at
  * most one skipped bootstrap prompt on a root that turns out to be genuinely
  * empty, which is always safe to retry from outside: nothing observable ran
@@ -1488,15 +1494,15 @@ export function initialPromptAlreadyDelivered(existing: { known: boolean; hasMes
 }
 
 /**
- * T22/F1 — the initial-prompt gate for a REUSED root, one layer above
+ * T22/F1 â€” the initial-prompt gate for a REUSED root, one layer above
  * `initialPromptAlreadyDelivered`. OpenCode's `session.revert` is a STAGED
- * pointer; nothing is deleted until the next prompt — from ANY producer —
+ * pointer; nothing is deleted until the next prompt â€” from ANY producer â€”
  * commits the truncation. A commit can truncate the reused root all the way
  * back to zero messages, and `initialPromptAlreadyDelivered` reads that
- * exactly like "never delivered" — re-running `prompt` (the original task
+ * exactly like "never delivered" â€” re-running `prompt` (the original task
  * kickoff) into a session the user was mid-rewind on.
  *
- * F1: a bare prior pin is NOT proof of delivery — the pin is written BEFORE
+ * F1: a bare prior pin is NOT proof of delivery â€” the pin is written BEFORE
  * `deliverInitialOpenCodePrompt` runs (see the call site), so a crash in that
  * window leaves a pin behind with nothing ever delivered. Treating any prior
  * pin as proof (the old T22 rule) then silences the session forever: every
@@ -1504,17 +1510,17 @@ export function initialPromptAlreadyDelivered(existing: { known: boolean; hasMes
  * (`readInitialPromptDeliveredMarker`, written only AFTER a successful
  * delivery) is the only unconditional proof. Short of that, a prior pin is
  * trusted ONLY when it also matches the root we actually reused AND that
- * root's transcript is confirmed non-empty — i.e. genuine reuse of a root
+ * root's transcript is confirmed non-empty â€” i.e. genuine reuse of a root
  * that plainly already has the conversation, not merely "some pin exists".
  *
  * `priorPin` must be read BEFORE this boot writes its own pin (see the call
- * site) so it reflects only what a PRIOR boot left behind — never this one's
+ * site) so it reflects only what a PRIOR boot left behind â€” never this one's
  * own pending write. `deliveredMarkerExists` must likewise be read before
  * this boot's own (possible) marker write.
  *
  * Falls through to `initialPromptAlreadyDelivered`'s message-count read
  * (unchanged from T12) whenever neither the marker nor the matching-pin case
- * applies — covering both the pinless cold-reuse case and the crash-window
+ * applies â€” covering both the pinless cold-reuse case and the crash-window
  * case (pin present, no marker, transcript confirmed empty: deliver).
  */
 export function reusedRootAlreadyDelivered(
@@ -1539,7 +1545,7 @@ export function reusedRootAlreadyDelivered(
  * The two are separable by waiting: nothing is writing an orphaned turn, so it
  * stays incomplete forever, while a live one completes in moments. Two seconds
  * is far longer than the gap between opencode finishing a turn and stamping
- * `time.completed`, and it costs nothing on the path that matters — a genuinely
+ * `time.completed`, and it costs nothing on the path that matters â€” a genuinely
  * orphaned turn is already broken and two seconds later still is.
  */
 const ORPHAN_SETTLE_MS = 2_000
@@ -1552,7 +1558,7 @@ async function inspectRoot(baseUrl: string, workspace: string, sessionId: string
       `${baseUrl}/session/${encodeURIComponent(sessionId)}/message?directory=${encodeURIComponent(workspace)}`,
       { signal: AbortSignal.timeout(5_000) },
     )
-    // Non-2xx (opencode answering but unhappy — e.g. mid-restart) is a read
+    // Non-2xx (opencode answering but unhappy â€” e.g. mid-restart) is a read
     // failure, not "no messages": `known: false`.
     if (!res.ok) {
       return { hasMessages: false, lastTurnIncomplete: false, lastTurnHasError: false, lastMessageId: null, known: false }
@@ -1561,7 +1567,7 @@ async function inspectRoot(baseUrl: string, workspace: string, sessionId: string
       info?: { id?: string; role?: string; error?: unknown; time?: { completed?: number } }
     }>
     // An unparseable shape is also a read failure, not a genuinely empty root
-    // — only an actual `[]` counts as a confirmed-empty root.
+    // â€” only an actual `[]` counts as a confirmed-empty root.
     if (!Array.isArray(msgs)) {
       return { hasMessages: false, lastTurnIncomplete: false, lastTurnHasError: false, lastMessageId: null, known: false }
     }
@@ -1578,7 +1584,7 @@ async function inspectRoot(baseUrl: string, workspace: string, sessionId: string
       known: true,
     }
   } catch {
-    // Unreachable, or the 5s AbortSignal.timeout above fired — the exact "cold
+    // Unreachable, or the 5s AbortSignal.timeout above fired â€” the exact "cold
     // post-resume opencode" hazard this whole tri-state exists for.
     return { hasMessages: false, lastTurnIncomplete: false, lastTurnHasError: false, lastMessageId: null, known: false }
   }
@@ -1591,7 +1597,7 @@ async function inspectRoot(baseUrl: string, workspace: string, sessionId: string
  * is still incomplete; a live one has finished, and aborting it would have
  * ended a healthy answer and labelled it "Interrupted".
  *
- * Also refuses when the last message CHANGED — a different turn started in the
+ * Also refuses when the last message CHANGED â€” a different turn started in the
  * meantime, and that one is certainly alive.
  */
 async function confirmTurnOrphaned(
@@ -1604,7 +1610,7 @@ async function confirmTurnOrphaned(
   const second = await inspectRoot(baseUrl, workspace, sessionId)
   if (!second.known) {
     // The settle re-check itself could not read the root. Do NOT abort on the
-    // strength of the FIRST read alone — that would abort turns we can no
+    // strength of the FIRST read alone â€” that would abort turns we can no
     // longer confirm are still incomplete now.
     logger.warn('[boot] could not confirm turn state during settle re-check; not aborting', { sessionId })
     return false
@@ -1615,7 +1621,7 @@ async function confirmTurnOrphaned(
   }
   if (second.lastTurnHasError) {
     // A prior abort (or opencode itself) already stamped this turn with an
-    // error without ever stamping `time.completed`. It is already finalized —
+    // error without ever stamping `time.completed`. It is already finalized â€”
     // re-aborting it would only re-emit the same message.updated/session.error
     // to every client watching, re-rendering "Interrupted" on every boot.
     logger.info('[boot] turn already carries an error; already finalized, not aborting', { sessionId })
@@ -1643,7 +1649,7 @@ async function abortOpencodeTurn(baseUrl: string, workspace: string, sessionId: 
 
 /**
  * Report the canonical opencode root to apps/api so it writes the durable DB
- * pin (project_sessions.opencode_session_id) at bootstrap — no browser needed.
+ * pin (project_sessions.opencode_session_id) at bootstrap â€” no browser needed.
  * Best-effort and fire-once: even if it never lands (transient blip), the API
  * still heals the pin on the first /ensure-opencode. Never blocks boot.
  */
@@ -1652,7 +1658,7 @@ async function relayBootstrapPinToApi(opencodeSessionId: string): Promise<void> 
   const sessionId = process.env.ZED_SESSION_ID?.trim()
   // /turn-stream accepts EITHER the session token or the sandbox credential
   // (it's a sandbox-identity route). Prefer the session token; fall back to the
-  // sandbox credential — canonical name first, legacy ZED_TOKEN alias last.
+  // sandbox credential â€” canonical name first, legacy ZED_TOKEN alias last.
   const token = (
     process.env.ZED_CLI_TOKEN ||
     process.env.ZED_SANDBOX_TOKEN ||
@@ -1720,8 +1726,8 @@ export async function deliverInitialOpenCodePrompt(
  *
  * The per-attempt budget is deliberately MUCH larger than the call's normal cost.
  * Measured 2026-07-25 against the real binary, `POST /session` is ~370ms once
- * opencode is warm — but Platinum guests run ~3x slower than Daytona on
- * CPU-bound work (`static-web` 5→19ms, `git-identity` 13→44ms at an identical
+ * opencode is warm â€” but Platinum guests run ~3x slower than Daytona on
+ * CPU-bound work (`static-web` 5â†’19ms, `git-identity` 13â†’44ms at an identical
  * 2-vCPU spec), which puts a genuine Platinum session-create right at ~1.1s: over
  * the 1s budget this used to impose. Aborting there was actively harmful in two
  * ways:
@@ -1731,7 +1737,7 @@ export async function deliverInitialOpenCodePrompt(
  *     `opencode-session-created` measures.
  *  2. A client-side abort does NOT cancel opencode's server-side work. The
  *     resend could therefore run session-create CONCURRENTLY with the one still
- *     in flight, and only whichever returned first got pinned — leaving an
+ *     in flight, and only whichever returned first got pinned â€” leaving an
  *     orphaned duplicate root nobody cleans up, in a codebase that goes to
  *     lengths elsewhere (resolveExistingRoot, the seed-root rotation) precisely
  *     to guarantee one root per session.
@@ -1789,7 +1795,7 @@ function sandboxRelayContext(tokenOverride?: string | null): SandboxRelayContext
   const sessionId = process.env.ZED_SESSION_ID?.trim()
   // /turn-stream accepts EITHER the session token or the sandbox credential
   // (it's a sandbox-identity route). Prefer the session token; fall back to the
-  // sandbox credential — canonical name first, legacy ZED_TOKEN alias last.
+  // sandbox credential â€” canonical name first, legacy ZED_TOKEN alias last.
   const token =
     tokenOverride !== undefined
       ? (tokenOverride ?? '')
@@ -1819,7 +1825,7 @@ function slackRelayContext(): SandboxRelayContext | null {
 
 // Relay an opencode `question.asked` event for a SLACK session: post the
 // question(s) into the thread and resume the agent's (blocking) `question` tool
-// with a sentinel so the turn ends — the user's in-thread reply / button click
+// with a sentinel so the turn ends â€” the user's in-thread reply / button click
 // arrives as a new turn.
 //
 // "Is this a Slack session?" is read straight from the sandbox env, which IS the
@@ -1834,7 +1840,7 @@ function slackRelayContext(): SandboxRelayContext | null {
 // call, because only there does the reply arrive out of band. The dashboard
 // answers `question.asked` interactively over opencode's own SSE, and
 // auto-answering it here is the "every question is auto-answered even outside
-// Slack" bug. No round-trip, no status codes — the env is the source of truth.
+// Slack" bug. No round-trip, no status codes â€” the env is the source of truth.
 async function relayQuestionToApi(
   req: QuestionRequest,
   cfg: Config,
@@ -1843,9 +1849,9 @@ async function relayQuestionToApi(
   // EVERY session, not just Slack ones.
   //
   // This used to take `slackRelayContext()`, which returns null without
-  // SLACK_THREAD_TS / SLACK_CHANNEL_ID — so for a web session apps/api never
+  // SLACK_THREAD_TS / SLACK_CHANNEL_ID â€” so for a web session apps/api never
   // learned a question was pending. The box was then parked on schedule (a
-  // waiting turn makes no LLM calls, so it earns no extension — that part is
+  // waiting turn makes no LLM calls, so it earns no extension â€” that part is
   // correct), and the question died with it, because opencode restarts cold.
   // The user came back to a session that had silently forgotten what it asked.
   //
@@ -1861,7 +1867,7 @@ async function relayQuestionToApi(
   })
 
   // Best-effort: render the question(s) into the thread. Independent of the
-  // resume below — a Slack turn must never hang waiting on this.
+  // resume below â€” a Slack turn must never hang waiting on this.
   try {
     await fetch(url, {
       method: 'POST',
@@ -1880,20 +1886,20 @@ async function relayQuestionToApi(
 
   // PERSISTING the question is for every session. RESOLVING it here is not.
   //
-  // In a channel session the reply genuinely arrives out of band — the user
-  // types in the Slack thread and it reaches the agent as a new turn — so the
+  // In a channel session the reply genuinely arrives out of band â€” the user
+  // types in the Slack thread and it reaches the agent as a new turn â€” so the
   // blocking call must be released or the turn hangs ("stuck until I kill it
   // manually").
   //
   // A dashboard session is the opposite: the UI answers `question.asked`
   // interactively over opencode's own SSE, so the call SHOULD keep blocking
   // while the box is alive. Auto-answering it here is the "every question is
-  // auto-answered even outside Slack" bug described above — which the relay
+  // auto-answered even outside Slack" bug described above â€” which the relay
   // ungate silently brought back, because the sentinel then fired for every
   // session. Seen live on dev 2026-08-05: a web session's agent was told
   // "Posted to the Slack thread" (it was not) and replied "I'll use `slack
   // send` for questions in this environment going forward instead of the
-  // `question` tool" — the tool park-and-restore exists to make reliable.
+  // `question` tool" â€” the tool park-and-restore exists to make reliable.
   //
   // If the box is parked while the question is still open, the control plane
   // has it (persisted above) and POST /sessions/:id/question delivers the answer
@@ -1906,7 +1912,7 @@ async function relayQuestionToApi(
   }
 
   const sentinel =
-    '(Posted to the Slack thread. In Slack, questions are async — the user replies ' +
+    '(Posted to the Slack thread. In Slack, questions are async â€” the user replies ' +
     'as a normal message, which reaches you as a NEW turn with full context. Do NOT ' +
     'wait for an answer here; finish this turn now. Next time, just ask with ' +
     '`slack send` rather than the question tool.)'
@@ -1938,9 +1944,9 @@ async function relayQuestionToApi(
 // Turn-end dedup: the last (opencodeSessionId, turnSignature) we already relayed.
 // The signature is the completed turn's identity (last assistant message's
 // completed timestamp), so a turn is finalized EXACTLY ONCE no matter which path
-// observes it — the natural session.idle, the reconcile-on-subscribe backstop, or
+// observes it â€” the natural session.idle, the reconcile-on-subscribe backstop, or
 // a duplicate idle from opencode. A genuinely NEW turn has a new completed
-// timestamp → a fresh signature → it relays normally. session.error is never
+// timestamp â†’ a fresh signature â†’ it relays normally. session.error is never
 // deduped here (it carries no completed signature and the API's claimFinalize is
 // the single-winner backstop). Cleared implicitly by moving to a new signature.
 const relayedTurnSignatures = new Set<string>()
@@ -1966,8 +1972,8 @@ export async function relayTurnEndToApi(
 
   // Resolve the turn's error + completed signature in one read. session.error
   // already hands us the error; an idle end (e.g. retries exhausted, then idle)
-  // carries none, so read the root turn's last assistant message — exactly what
-  // the web UI shows — and upgrade idle→error when it failed. This is what turns
+  // carries none, so read the root turn's last assistant message â€” exactly what
+  // the web UI shows â€” and upgrade idleâ†’error when it failed. This is what turns
   // a blank "ended without a reply" in Slack into "out of credits" / rate-limit /
   // the real error. The completed timestamp doubles as the per-turn dedup key.
   const turn = await readRootTurnState(opencodeSessionId, opencode, cfg)
@@ -1977,7 +1983,7 @@ export async function relayTurnEndToApi(
   // Exactly-once per completed turn: an idle turn (natural OR reconciled on
   // subscribe) relays a single time. The signature is only RECORDED after a
   // confirmed relay (below), so a transient API outage that fails all retries
-  // never permanently suppresses the reconcile backstop — a later observation of
+  // never permanently suppresses the reconcile backstop â€” a later observation of
   // the same turn can still relay it. Errors have no completed signature, so they
   // always pass through and rely on the API's single-winner claimFinalize.
   const dedupSig =
@@ -2007,7 +2013,7 @@ export async function relayTurnEndToApi(
       : {}),
   })
   // This is the ONLY signal that finalizes a turn the agent ended without
-  // `slack send` (otherwise the ⏳ lingers until the 30-min GC). It must not be
+  // `slack send` (otherwise the â³ lingers until the 30-min GC). It must not be
   // best-effort: retry with backoff before giving up. A non-ok HTTP response is
   // a definitive answer from apps/api (e.g. already finalized), so we stop on any
   // `res.ok`; only network/5xx failures are retried.
@@ -2020,7 +2026,7 @@ export async function relayTurnEndToApi(
         signal: AbortSignal.timeout(15_000),
       })
       if (res.ok) {
-        // Record the dedup signature ONLY on a confirmed relay — a res.ok is a
+        // Record the dedup signature ONLY on a confirmed relay â€” a res.ok is a
         // definitive answer from apps/api (relayed, or already-finalized), so a
         // later observation of the same completed turn is a safe no-op to skip.
         if (dedupSig) relayedTurnSignatures.add(dedupSig)
@@ -2040,14 +2046,14 @@ export async function relayTurnEndToApi(
 interface RootTurnState {
   /** The turn's failure (from the last assistant message), if any. */
   error?: OpencodeTurnError
-  /** The last assistant message's completion time — the turn's completed
+  /** The last assistant message's completion time â€” the turn's completed
    *  identity, used as the exactly-once dedup key. null while the turn is still
    *  running (assistant message present but not completed) or before any reply. */
   completedAt: number | null
 }
 
-// Read the ROOT turn's outcome from its last assistant message — the same
-// `AssistantMessage.error` the web UI renders — plus its completion timestamp.
+// Read the ROOT turn's outcome from its last assistant message â€” the same
+// `AssistantMessage.error` the web UI renders â€” plus its completion timestamp.
 // opencode's session.error event already carries the error for a hard failure,
 // but a run that exhausts retries (e.g. out of credits / rate-limited) can end on
 // `session.idle` with the error only on the message; this is what lets Slack still
@@ -2078,7 +2084,7 @@ async function readRootTurnState(
     // The most recent assistant message decides the turn's outcome. Crucially,
     // stop at the turn boundary: if a USER message is the newest row (a pending or
     // follow-up turn that hasn't produced an assistant reply yet), treat the run
-    // as clean/incomplete — never walk back into a PRIOR turn's already-superseded
+    // as clean/incomplete â€” never walk back into a PRIOR turn's already-superseded
     // error and relay it as this turn's failure.
     for (let i = rows.length - 1; i >= 0; i--) {
       const info = rows[i]?.info
@@ -2097,7 +2103,7 @@ async function readRootTurnState(
 
 // Reconcile-on-subscribe backstop for the fast-boot event-loss race. When the
 // /event SSE connects, the FIRST turn may have already reached session.idle in
-// the prompt→subscribe gap (a fast boot + a trivial prompt), so the idle event
+// the promptâ†’subscribe gap (a fast boot + a trivial prompt), so the idle event
 // was fired before anyone was listening and is gone. Read the pinned root's
 // last-turn state directly: if it has already COMPLETED (an assistant message
 // with a completion time), relay a synthetic turn-end so the turn finalizes even
@@ -2123,9 +2129,9 @@ export async function reconcileFinishedFirstTurn(
 // has no parentID; Task-tool children do. We ask opencode directly rather than
 // comparing against the boot-pinned id: an opencode restart can mint a NEW root
 // and orphan the old pin, and gating turn-end on pin-equality then filters out
-// the REAL turn's `session.idle` — the Slack message then loads forever. parentID
+// the REAL turn's `session.idle` â€” the Slack message then loads forever. parentID
 // is the objective signal that survives a re-pin. On any uncertainty, return
-// false so we never close the stream prematurely — the GC sweep is the backstop.
+// false so we never close the stream prematurely â€” the GC sweep is the backstop.
 async function isRootOpencodeSession(
   opencodeSessionId: string,
   opencode: Pick<Opencode, 'getInternalUrl'>,
@@ -2184,7 +2190,7 @@ export function buildInitialPromptBody(prompt: string): {
 }
 
 /** Read the pinned opencode session id (set at boot when ZED_INITIAL_PROMPT
- *  was delivered). Returns null if no session was pinned — caller decides
+ *  was delivered). Returns null if no session was pinned â€” caller decides
  *  whether to fail or fall back to creating a fresh session. */
 export function readPinnedOpencodeSessionId(): string | null {
   try {
@@ -2197,7 +2203,7 @@ export function readPinnedOpencodeSessionId(): string | null {
 }
 
 // Subcommand dispatch. The compiled binary is reused as a git credential
-// helper (`zed-agent git-credential get`) — git execs it when it needs a
+// helper (`zed-agent git-credential get`) â€” git execs it when it needs a
 // push/clone credential for the managed remote. Detect that mode before the
 // daemon boot path so we don't spin up opencode/proxy just to print a token.
 const subcommand = process.argv[2]
@@ -2213,3 +2219,4 @@ if (import.meta.main) {
     })
   }
 }
+

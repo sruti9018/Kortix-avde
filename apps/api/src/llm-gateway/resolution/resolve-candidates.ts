@@ -267,6 +267,38 @@ export async function resolveCandidates(
         ? [...byokDescriptors, ...byokFallbackCandidates()]
         : byokDescriptors;
     }
+
+    // ── Operator-level BYOK fallback ─────────────────────────────────────────
+    // When LLM_GATEWAY_ENABLED + OPENAI_API_KEY are set and no per-project key
+    // exists, use the operator-configured key so all sessions work without
+    // requiring per-project secret setup. Self-host / local-dev convenience.
+    if (
+      (byok.kind === 'openai-compat' || byok.kind === 'openai-responses') &&
+      config.LLM_GATEWAY_ENABLED &&
+      config.OPENAI_API_KEY
+    ) {
+      const resolvedModelId = effectiveModel.slice(provider.length + 1);
+      const capabilities = capabilitiesForModel(provider, resolvedModelId);
+      const baseUrl = byok.baseUrl;
+      return [
+        {
+          provider,
+          kind: byok.kind,
+          npm: byok.npm,
+          baseUrl,
+          apiKey: config.OPENAI_API_KEY,
+          credentialRef: 'operator-openai',
+          billingMode: 'none' as const,
+          markup: 0,
+          resolvedModel: resolvedModelId,
+          pricing: livePricing(provider, resolvedModelId),
+          reasoning: capabilities.reasoning,
+          temperature: capabilities.temperature,
+        },
+      ];
+    }
+    // ─────────────────────────────────────────────────────────────────────────
+
     // No shared key configured for this project — provider keys are always
     // project-wide, so there's no other place to look.
     byokFailure = new GatewayResolutionError(
@@ -275,6 +307,57 @@ export async function resolveCandidates(
       `Add a ${provider} API key in project settings, then retry.`,
     );
   }
+
+  // ── Operator "zed" BYOK endpoint ──────────────────────────────────────────
+  // Models with a "zed/" prefix (e.g. "zed/auto", "zed/deepseek-v4-flash-free")
+  // route through the operator's custom OpenAI-compatible endpoint (OPENAI_API_URL).
+  if (provider === 'zed' && config.LLM_GATEWAY_ENABLED && config.OPENAI_API_URL && config.OPENAI_API_KEY) {
+    const resolvedModelId = effectiveModel.slice(provider.length + 1);
+    const capabilities = capabilitiesForModel('openai', resolvedModelId);
+    return [
+      {
+        provider: 'zed',
+        kind: 'openai-compat' as const,
+        npm: undefined,
+        baseUrl: config.OPENAI_API_URL,
+        apiKey: config.OPENAI_API_KEY,
+        credentialRef: 'operator-zed',
+        billingMode: 'none' as const,
+        markup: 0,
+        resolvedModel: resolvedModelId,
+        pricing: livePricing('openai', resolvedModelId),
+        reasoning: capabilities.reasoning,
+        temperature: capabilities.temperature,
+      },
+    ];
+  }
+  // ─────────────────────────────────────────────────────────────────────────
+
+  // ── Operator custom endpoint fallback (no provider prefix) ────────────────
+  // When LLM_GATEWAY_ENABLED + OPENAI_API_URL + OPENAI_API_KEY are set, models
+  // without a provider prefix (e.g. "deepseek-v4-flash-free" served by the
+  // operator's OpenAI-compatible endpoint) should route through it, not fall
+  // through to the managed model path which requires ZED_MANAGED_PROVIDER_ENABLED.
+  if (!provider && config.LLM_GATEWAY_ENABLED && config.OPENAI_API_URL && config.OPENAI_API_KEY) {
+    const capabilities = capabilitiesForModel('openai', effectiveModel);
+    return [
+      {
+        provider: 'openai',
+        kind: 'openai-compat' as const,
+        npm: undefined,
+        baseUrl: config.OPENAI_API_URL,
+        apiKey: config.OPENAI_API_KEY,
+        credentialRef: 'operator-openai',
+        billingMode: 'none' as const,
+        markup: 0,
+        resolvedModel: effectiveModel,
+        pricing: livePricing('openai', effectiveModel),
+        reasoning: capabilities.reasoning,
+        temperature: capabilities.temperature,
+      },
+    ];
+  }
+  // ─────────────────────────────────────────────────────────────────────────
 
   // The platform's MANAGED route (Bedrock or OpenRouter on ZED'S OWN shared
   // credentials — decided inside managedDescriptor by transport). CLOUD-ONLY:

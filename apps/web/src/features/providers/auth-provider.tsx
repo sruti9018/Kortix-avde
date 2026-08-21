@@ -36,6 +36,34 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     const getInitialSession = async () => {
       try {
+        // Local dev: inject a mock session so the app works without real auth
+        const isLocalDev = typeof window !== 'undefined' && (
+          window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+        );
+        if (isLocalDev && !process.env.ZED_AUTH_REQUIRED) {
+          const mockUser = {
+            id: '8eb953b7-69af-46fa-9ee4-d8de9bc6a0d5',
+            email: 'admin@localhost.com',
+            app_metadata: {},
+            user_metadata: {},
+            aud: 'authenticated',
+            created_at: new Date().toISOString(),
+          } as User;
+          const mockSession = {
+            access_token: 'mock-dev-token',
+            refresh_token: 'mock-dev-refresh',
+            expires_in: 3600,
+            expires_at: Math.floor(Date.now() / 1000) + 3600,
+            token_type: 'bearer',
+            user: mockUser,
+          } as Session;
+          setSession(mockSession);
+          setUser(mockUser);
+          setBootstrapAuthToken('mock-dev-token');
+          setIsLoading(false);
+          return;
+        }
+
         const {
           data: { session: currentSession },
         } = await supabase.auth.getSession();
@@ -83,6 +111,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     const { data: authListener } = supabase.auth.onAuthStateChange(
       async (event, newSession) => {
+        const isLocalDev = typeof window !== 'undefined' && (
+          window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+        );
+        if (isLocalDev && !process.env.ZED_AUTH_REQUIRED && !newSession && event !== 'SIGNED_OUT') {
+          return;
+        }
         setSession(newSession);
         setUser(newSession?.user ?? null);
 

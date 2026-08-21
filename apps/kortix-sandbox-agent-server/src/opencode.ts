@@ -833,6 +833,26 @@ type ZedGatewayModel = {
 }
 
 export const MINIMAL_FALLBACK_MODELS: Record<string, ZedGatewayModel> = {
+  'zed/auto': {
+    name: 'zed',
+    provider: 'zed',
+    reasoning: false,
+    tool_call: true,
+    attachment: true,
+    temperature: true,
+    limit: { context: 128_000, output: 65_536 },
+    hint: 'Zed Proxy Model',
+  },
+  'auto': {
+    name: 'zed',
+    provider: 'zed',
+    reasoning: false,
+    tool_call: true,
+    attachment: true,
+    temperature: true,
+    limit: { context: 128_000, output: 65_536 },
+    hint: 'Zed Proxy Model',
+  },
   // 2026-08-10 managed slim-down: Claude Opus 4.8 / Claude Sonnet 4.6 / Kimi K3
   // deactivated in @zed/llm-catalog MANAGED_MODELS — kept commented out here
   // to match, so this fallback map never advertises a model the gateway
@@ -1122,10 +1142,23 @@ async function isExecutable(path: string): Promise<boolean> {
 
 async function which(bin: string): Promise<string | null> {
   return new Promise((resolve) => {
-    const child = spawn('sh', ['-c', `command -v ${bin}`])
+    const isWin = process.platform === 'win32'
+    const cmd = isWin ? 'where.exe' : 'sh'
+    const args = isWin ? [bin] : ['-c', `command -v ${bin}`]
+    const child = spawn(cmd, args, { shell: false })
     let out = ''
     child.stdout.on('data', (d) => (out += d.toString()))
-    child.on('close', (code) => resolve(code === 0 ? out.trim() || null : null))
+    child.on('close', (code) => {
+      if (code !== 0) return resolve(null)
+      if (isWin) {
+        // where.exe returns one path per line; prefer .exe or .cmd over bare scripts
+        const lines = out.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+        const exe = lines.find(l => l.endsWith('.exe')) || lines.find(l => l.endsWith('.cmd')) || lines[0]
+        resolve(exe || null)
+      } else {
+        resolve(out.trim() || null)
+      }
+    })
     child.on('error', () => resolve(null))
   })
 }
@@ -1167,13 +1200,50 @@ async function whichWindowsOpencode(): Promise<string | null> {
 }
 
 async function detectOpencodeBinary(): Promise<string | null> {
-  if (process.platform === 'win32') {
-    return await whichWindowsOpencode()
+  const isWin = process.platform === 'win32'
+  // Allow env override from the API provider
+  const envPath = process.env.ZED_OPENCODE_BINARY_PATH
+  if (envPath && existsSync(envPath)) {
+    // On Windows, resolve .cmd wrapper to the real .exe to avoid path-with-spaces issues
+    if (isWin && envPath.endsWith('.cmd')) {
+      const dir = dirname(envPath)
+      const realExe = join(dir, 'node_modules', 'opencode-ai', 'bin', 'opencode.exe')
+      if (existsSync(realExe)) {
+        logger.info('[opencode] resolved .exe from env .cmd', { from: envPath, to: realExe })
+        return realExe
+      }
+      const exePath = envPath.replace(/\.cmd$/, '.exe')
+      if (existsSync(exePath)) {
+        logger.info('[opencode] resolved .exe wrapper from env', { from: envPath, to: exePath })
+        return exePath
+      }
+    }
+    logger.info('[opencode] using binary from env', { path: envPath })
+    return envPath
   }
-  if (await isExecutable('/usr/local/bin/opencode-zed')) {
+  if (!isWin && (await isExecutable('/usr/local/bin/opencode-zed'))) {
     return '/usr/local/bin/opencode-zed'
   }
-  return await which('opencode')
+  const resolved = await which('opencode')
+  if (!resolved) return null
+  // On Windows, which() returns the .cmd wrapper which fails with EINVAL
+  // when spawned with detached:true. Resolve the actual .exe instead.
+  if (isWin && resolved.endsWith('.cmd')) {
+    // The .cmd wrapper calls node_modules/opencode-ai/bin/opencode.exe
+    const dir = dirname(resolved)
+    const realExe = join(dir, 'node_modules', 'opencode-ai', 'bin', 'opencode.exe')
+    if (existsSync(realExe)) {
+      logger.info('[opencode] resolved .exe from npm wrapper', { from: resolved, to: realExe })
+      return realExe
+    }
+    // Fallback: try swapping .cmd → .exe at the same level
+    const exePath = resolved.replace(/\.cmd$/, '.exe')
+    if (existsSync(exePath)) {
+      logger.info('[opencode] resolved .exe wrapper', { from: resolved, to: exePath })
+      return exePath
+    }
+  }
+  return resolved
 }
 
 async function resolveOpencodeCwd(cfg: Config): Promise<string> {
@@ -1894,19 +1964,15 @@ export function createOpencodeSupervisor(
     // freshly-spawned opencode is installing into concurrently — a real path
     // to a torn/corrupted node_modules that then fails every session's first
     // prompt until the sandbox is rebuilt.
-    const proc = isCmdShim
-      ? spawn('cmd.exe', ['/d', '/s', '/c', bin, ...args], {
-          cwd,
-          env,
-          stdio: ['ignore', 'inherit', 'inherit'],
-          windowsHide: true,
-        })
-      : spawn(bin, args, {
-          cwd,
-          env,
-          stdio: ['ignore', 'inherit', 'inherit'],
-          detached: true,
-        })
+    const isWin = process.platform === 'win32'
+    const isCmd = isWin && (bin.endsWith('.cmd') || bin.endsWith('.bat'))
+    const proc = spawn(bin, args, {
+      cwd,
+      env,
+      stdio: ['ignore', 'inherit', 'inherit'],
+      detached: !isWin,
+      shell: isCmd,
+    })
     proc.once('spawn', () => startupMark('runtime-process-spawned'))
     proc.on('error', (err) => {
       logger.error('[opencode] spawn error', err)

@@ -167,6 +167,17 @@ const DESKTOP_ALLOWED_ROUTES = [
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  // Local dev: skip auth checks but preserve redirects
+  if (process.env.ZED_LOCAL_DEV === '1' || process.env.NODE_ENV === 'development') {
+    if (pathname === '/') {
+      return NextResponse.redirect(new URL('/projects/start', request.url));
+    }
+    if (pathname === '/auth' || pathname.startsWith('/auth/')) {
+      return NextResponse.redirect(new URL('/projects/start', request.url));
+    }
+    return NextResponse.next();
+  }
+
   // Dev and staging run behind one shared HTTP Basic credential. Read through
   // dynamic keys so the standalone container uses ECS runtime values instead of
   // build-time replacements. The gate fails closed when enabled without a secret.

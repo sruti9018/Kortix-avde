@@ -1,4 +1,5 @@
 import { type ProviderKind, providerKindForNpm } from '@zed/llm-gateway';
+import { config } from '../../config';
 import { runtimeModelCatalog } from './runtime-catalog';
 
 const BASE_URL_FALLBACKS: Record<string, string> = {
@@ -69,7 +70,11 @@ export function resolveCatalogUpstream(providerId: string): CatalogUpstream | nu
   }
 
   const baseUrl =
-    kind === 'anthropic' ? ANTHROPIC_BASE_URL : provider.api || BASE_URL_FALLBACKS[providerId];
+    kind === 'anthropic'
+      ? ANTHROPIC_BASE_URL
+      : ((kind === 'openai-compat' || kind === 'openai-responses') || providerId === 'openai') && config.OPENAI_API_URL
+        ? config.OPENAI_API_URL
+        : provider.api || BASE_URL_FALLBACKS[providerId];
   const envVar = provider.env?.[0];
   if (!baseUrl || !envVar) return null;
 

@@ -2,6 +2,7 @@
 
 import { ApiError, type ApiClientOptions, backendApi } from '../../http/api-client';
 import { markSessionFresh } from '../../http/fresh-sessions';
+import type { SandboxProviderName } from '../platform-client/types';
 import { type ConnectorSharing, unwrap } from './shared';
 import type { AuditEvent } from './audit';
 
@@ -111,7 +112,7 @@ export interface CreateProjectSessionInput {
   name?: string;
   /** Client-generated RFC 4122 v4 UUID for optimistic navigation. */
   session_id?: string;
-  provider?: 'daytona' | 'platinum' | 'e2b';
+  provider?: SandboxProviderName;
   branch_already_created?: boolean;
   metadata?: Record<string, unknown>;
   /** Persisted and injected as one non-secret ZED_SESSION_CONTEXT JSON envelope. */

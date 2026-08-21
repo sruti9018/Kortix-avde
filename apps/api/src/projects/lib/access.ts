@@ -32,6 +32,7 @@ import { accountMembers, projectMembers, projectSessions, projects, serviceAccou
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
+import { config } from '../../config';
 import { FREE_TIER_PROJECT_LIMIT, maxProjectsForAccount } from '../../shared/account-limits';
 import { getAccountMembership } from './git';
 import { ProjectRow, ProjectSessionRow, normalizeString } from './serializers';
@@ -669,12 +670,29 @@ export async function loadProjectForUser(c: Context, projectId: string, action: 
     }
   }
 
+  let autoGranted = false;
   if (!membership && !isServiceAccount && !adminBypass) {
-    throw new HTTPException(403, { message: 'You do not have access to this account' });
+    if (config.INTERNAL_ZED_ENV !== 'prod') {
+      // Local/dev/staging: auto-grant membership so dashboard users can access
+      // projects that were provisioned under a different user (e.g. the bootstrap
+      // admin account). This never runs in production.
+      await db
+        .insert(accountMembers)
+        .values({ userId, accountId: row.accountId, accountRole: 'owner' })
+        .onConflictDoNothing();
+      await db
+        .insert(projectMembers)
+        .values({ userId, accountId: row.accountId, projectId, projectRole: 'manager' as ProjectRole, grantedBy: userId })
+        .onConflictDoNothing();
+      invalidateIamCacheForUser(userId);
+      autoGranted = true;
+    } else {
+      throw new HTTPException(403, { message: 'You do not have access to this account' });
+    }
   }
 
   const accountRole = membership?.accountRole as AccountRole | undefined;
-  if (!verdict.allowed && !adminBypass) {
+  if (!verdict.allowed && !adminBypass && !autoGranted) {
     const iamAction = iamActionForProjectAccess(action);
     // The engine already computed WHY. When the reason names a constraint other
     // than the caller's project role — an agent-session grant, a service
@@ -725,14 +743,16 @@ export async function loadProjectForUser(c: Context, projectId: string, action: 
   // its policies (already enforced by `verdict`). Use the safe-minimum 'member'
   // label, exactly as for a member granted access via a policy with no role tier.
   const effectiveRole =
-    (accountRole ? effectiveProjectRole(accountRole, projectRole) : projectRole) ?? 'member';
+    autoGranted
+      ? ('manager' as ProjectRole)
+      : ((accountRole ? effectiveProjectRole(accountRole, projectRole) : projectRole) ?? 'member');
   (c as any).set('accountId', row.accountId);
 
   return {
     row,
     userId,
-    accountRole: accountRole ?? null,
-    projectRole,
+    accountRole: (autoGranted ? 'owner' : accountRole) as AccountRole | null,
+    projectRole: (autoGranted ? 'manager' : projectRole) as ProjectRole | null,
     effectiveRole: effectiveRole as ProjectRole,
     adminBypass,
   };

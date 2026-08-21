@@ -544,17 +544,25 @@ export function createAuditRelay(
     const fd = openSync(temporary, 'wx', 0o600);
     try {
       writeFileSync(fd, serialized, 'utf8');
-      fsyncSync(fd);
+      if (process.platform !== 'win32') {
+        try {
+          fsyncSync(fd);
+        } catch {}
+      }
     } finally {
       closeSync(fd);
     }
     try {
       renameSync(temporary, spoolPath);
-      const directoryFd = openSync(spoolDirectory, 'r');
-      try {
-        fsyncSync(directoryFd);
-      } finally {
-        closeSync(directoryFd);
+      if (process.platform !== 'win32') {
+        try {
+          const directoryFd = openSync(spoolDirectory, 'r');
+          try {
+            fsyncSync(directoryFd);
+          } finally {
+            closeSync(directoryFd);
+          }
+        } catch {}
       }
     } catch (error) {
       if (existsSync(temporary)) unlinkSync(temporary);

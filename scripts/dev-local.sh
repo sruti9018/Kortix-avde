@@ -3,6 +3,7 @@ set -eu
 set -o pipefail 2>/dev/null || true
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+export PATH="$ROOT_DIR/scripts/.bin:$ROOT_DIR/node_modules/.bin:$PATH"
 SUPABASE_DIR="$ROOT_DIR/supabase"
 
 FRONTEND_PID=""
@@ -127,8 +128,11 @@ ensure_dev_tunnel() {
 
   # Non-cloud providers run on this machine — no public callback needed.
   # Honor an explicit opt-out too.
+  TUNNEL_URL_FILE="${TUNNEL_URL_FILE:-$(mktemp -t zed-tunnel-url.XXXXXX)}"
+  export TUNNEL_URL_FILE
   if [[ "${ZED_DEV_TUNNEL:-auto}" == "0" || ( "$default_provider" != "daytona" && "$default_provider" != "platinum" ) ]]; then
     export ZED_URL="$api_origin"
+    printf '%s' "$ZED_URL" > "$TUNNEL_URL_FILE"
     echo "[dev] Tunnel skipped — ZED_URL=$ZED_URL"
     if [[ "$default_provider" == "daytona" ]]; then
       echo "[dev] ⚠️  Default sandbox provider is Daytona (cloud) but the tunnel is off —"
@@ -139,11 +143,10 @@ ensure_dev_tunnel() {
   fi
 
   if ! command -v cloudflared >/dev/null 2>&1; then
-    echo "[dev] ERROR: cloudflared is required for cloud (Daytona) sandboxes but was not found."
-    echo "[dev]        Cloud sandboxes can't reach localhost; they need a public ZED_URL."
-    echo "[dev]        Install:  brew install cloudflared"
-    echo "[dev]        Or:       ZED_DEV_TUNNEL=0 pnpm dev   (skips the tunnel — cloud sandboxes won't reach localhost)"
-    exit 1
+    echo "[dev] ⚠️  cloudflared not found — skipping public tunnel (ZED_URL=$api_origin)."
+    export ZED_URL="$api_origin"
+    printf '%s' "$ZED_URL" > "$TUNNEL_URL_FILE"
+    return 0
   fi
 
   TUNNEL_LOG="$(mktemp -t zed-tunnel.XXXXXX)"
@@ -287,7 +290,7 @@ ensure_dev_gateway() {
 # missing), so API-only restarts pay nothing. A build failure warns but does
 # not abort dev — the previous binary stays in place.
 ensure_agent_binary() {
-  local dir="$ROOT_DIR/apps/zed-sandbox-agent-server"
+  local dir="$ROOT_DIR/apps/kortix-sandbox-agent-server"
   local bin="$dir/dist/zed-agent"
 
   if [[ -f "$bin" ]]; then
@@ -661,21 +664,25 @@ else
 fi
 
 if [[ "$DB_IS_LOCAL" == "1" ]]; then
-  echo "[dev] Waiting for Postgres on 127.0.0.1:54322..."
-python3 - <<'PY'
+  # Extract the actual Postgres port from the Supabase DB_URL instead of hardcoding.
+  DB_PORT=$(echo "$DATABASE_TARGET" | grep -oE '127\.0\.0\.1:[0-9]+' | head -1 | cut -d: -f2)
+  DB_PORT="${DB_PORT:-5434}"
+  echo "[dev] Waiting for Postgres on 127.0.0.1:${DB_PORT}..."
+python3 - <<PY
 import socket
 import sys
 import time
 
+port = ${DB_PORT}
 deadline = time.time() + 60
 while time.time() < deadline:
     try:
-        with socket.create_connection(("127.0.0.1", 54322), timeout=1):
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
             sys.exit(0)
     except OSError:
         time.sleep(1)
 
-print("[dev] ERROR: Timed out waiting for Supabase Postgres on 127.0.0.1:54322", file=sys.stderr)
+print(f"[dev] ERROR: Timed out waiting for Supabase Postgres on 127.0.0.1:{port}", file=sys.stderr)
 sys.exit(1)
 PY
 fi

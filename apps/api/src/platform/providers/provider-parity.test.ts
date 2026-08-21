@@ -28,11 +28,11 @@ const { SANDBOX_TEMPLATE_PROVIDERS } = await import('../../snapshots/provider-co
 
 describe('sandbox provider parity across shared subsystems', () => {
   test('config.KNOWN_PROVIDERS is the single canonical provider list every other list must match', () => {
-    expect(KNOWN_PROVIDERS).toEqual(['daytona', 'platinum', 'e2b']);
+    expect(KNOWN_PROVIDERS).toEqual(['local', 'daytona', 'platinum', 'e2b']);
     expect(new Set(SANDBOX_TEMPLATE_PROVIDERS)).toEqual(new Set(KNOWN_PROVIDERS));
   });
 
-  for (const name of ['daytona', 'platinum', 'e2b'] as const) {
+  for (const name of ['local', 'daytona', 'platinum', 'e2b'] as const) {
     test(`${name}: runtime registry constructs a provider implementing the full contract`, () => {
       const provider = getProvider(name);
       expect(provider.name).toBe(name);

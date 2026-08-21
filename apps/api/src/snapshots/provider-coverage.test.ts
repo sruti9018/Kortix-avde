@@ -13,23 +13,23 @@ describe('sandbox template provider coverage', () => {
     // Extends automatically as SANDBOX_TEMPLATE_PROVIDERS grows — this is the
     // test the reinforcement asked for: adding a provider without wiring it
     // in here fails loudly instead of silently under-covering it.
-    expect(SANDBOX_TEMPLATE_PROVIDERS).toEqual(['daytona', 'platinum', 'e2b']);
+    expect(SANDBOX_TEMPLATE_PROVIDERS).toEqual(['daytona', 'platinum', 'e2b', 'local']);
   });
 
   test('synchronizes reusable templates to every enabled provider regardless of routing pins', () => {
     expect(enabledTemplateBuildProviders({
-      allowed: ['daytona', 'platinum', 'e2b'],
+      allowed: ['daytona', 'platinum', 'e2b', 'local'],
       isEnabled: () => true,
-    })).toEqual(['daytona', 'platinum', 'e2b']);
+    })).toEqual(['daytona', 'platinum', 'e2b', 'local']);
     expect(enabledTemplateBuildProviders({
-      allowed: ['daytona', 'platinum', 'e2b'],
+      allowed: ['daytona', 'platinum', 'e2b', 'local'],
       isEnabled: (provider) => provider !== 'platinum',
-    })).toEqual(['daytona', 'e2b']);
+    })).toEqual(['daytona', 'e2b', 'local']);
   });
 
   test('observes the current image independently on Daytona, Platinum, and E2B', async () => {
     const calls: string[] = [];
-    const states = { daytona: 'active', platinum: 'building', e2b: 'missing' } as const;
+    const states = { daytona: 'active', platinum: 'building', e2b: 'missing', local: 'active' } as const;
 
     const result = await observeTemplateProviderCoverage('zed-default-current', {
       isProviderEnabled: () => true,

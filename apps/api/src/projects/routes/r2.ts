@@ -661,7 +661,7 @@ async function buildSandboxHealth(
     latest_failure: latestFailure ? serializeBuildSummary(latestFailure) : null,
     status: serializeSandboxStatus(resolved),
     provider_mode: observation.providerMode,
-    selected_provider: observation.selectedProvider,
+    selected_provider: observation.selectedProvider as any,
   };
 }
 

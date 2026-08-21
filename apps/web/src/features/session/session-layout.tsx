@@ -19,6 +19,7 @@ import { isPendingAction, useSessionAudit } from '@/features/session/session-aud
 import { SessionFilesExplorer } from '@/features/session/session-files-explorer';
 import { SessionStartingLoader } from '@/features/session/session-starting-loader';
 import { SessionTerminalPanel } from '@/features/session/session-terminal-panel';
+import { VirtualDesktopContainer } from '@/features/virtual-desktop';
 import { SessionWallpaperLayerContext } from '@/features/session/session-wallpaper-layer';
 import { useIsMobile } from '@/hooks/utils';
 import { cn } from '@/lib/utils';
@@ -142,6 +143,7 @@ export const SessionLayout = memo(function SessionLayout({
   // untouched so Advanced mode picks up right where the user left it.
   const effectiveView: SessionPanelView = isEasy ? 'actions' : panelView;
   const showBrowser = !isEasy && effectiveView === 'browser';
+  const showDesktop = !isEasy && effectiveView === 'desktop';
   const showExplorer = !isEasy && effectiveView === 'explorer';
   const showTerminal = !isEasy && effectiveView === 'terminal';
   const showAudit = !isEasy && effectiveView === 'audit';
@@ -162,6 +164,15 @@ export const SessionLayout = memo(function SessionLayout({
       clearShouldOpenPanel();
     }
   }, [shouldOpenPanel, isSidePanelOpen, setIsSidePanelOpen, clearShouldOpenPanel]);
+
+  // Auto-reopen the side panel when the stored view is 'desktop' (Virtual
+  // Computer mode). setActiveSession closes the panel on mount; this reopens
+  // it so the VNC viewer persists through session creation.
+  useEffect(() => {
+    if (showDesktop && !isSidePanelOpen) {
+      setIsSidePanelOpen(true);
+    }
+  }, [showDesktop, isSidePanelOpen, setIsSidePanelOpen]);
 
   const handleSidePanelClose = useCallback(() => {
     if (isExpanded) toggleExpanded();
@@ -400,6 +411,11 @@ export const SessionLayout = memo(function SessionLayout({
     if (showBrowser) setBrowserActivated(true);
   }, [showBrowser]);
 
+  const [desktopActivated, setDesktopActivated] = useState(false);
+  useEffect(() => {
+    if (showDesktop) setDesktopActivated(true);
+  }, [showDesktop]);
+
   // Easy mode's body is the detail shell and nothing else — the cards moved to
   // the floating overlay over the chat. The Advanced branches below are kept
   // intact (Advanced is disabled, not deleted) and are unreachable while
@@ -435,7 +451,16 @@ export const SessionLayout = memo(function SessionLayout({
           />
         </div>
       )}
-      <div className={cn('absolute inset-0', (showTerminal || showBrowser) && 'hidden')}>
+      {desktopActivated && (
+        <div className={cn('absolute inset-0 p-2', !showDesktop && 'hidden')}>
+          <VirtualDesktopContainer
+            sandboxExternalId={showDesktop ? undefined : projectSessionId ?? undefined}
+            status={showDesktop ? 'running' : undefined}
+            className="h-full"
+          />
+        </div>
+      )}
+      <div className={cn('absolute inset-0', (showTerminal || showBrowser || showDesktop) && 'hidden')}>
         {swappableBody}
       </div>
     </div>
@@ -675,6 +700,9 @@ function PanelHeaderSwitcher({
           </TabsTrigger>
           <TabsTrigger size="xs" value="browser" className="h-7 w-fit">
             Browser
+          </TabsTrigger>
+          <TabsTrigger size="xs" value="desktop" className="h-7 w-fit">
+            Desktop
           </TabsTrigger>
           <TabsTrigger size="xs" value="explorer" className="h-7 w-fit">
             Files

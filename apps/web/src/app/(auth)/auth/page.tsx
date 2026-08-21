@@ -1061,6 +1061,12 @@ function AuthContent() {
 }
 
 export default function AuthPage() {
+  // Local dev: skip auth entirely and go straight to dashboard
+  if (typeof window !== 'undefined' && window.location.hostname === 'localhost') {
+    window.location.href = '/projects/start';
+    return <div className="bg-background min-h-svh" />;
+  }
+
   return (
     <Suspense fallback={<div className="bg-background min-h-svh" />}>
       <>

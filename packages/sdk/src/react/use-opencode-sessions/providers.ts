@@ -48,6 +48,12 @@ export function useOpenCodeProviders() {
   const projectGatewayEnabled =
     projectId ? projectDetailQuery.data?.project.experimental?.llm_gateway === true : false;
   const projectModeKnown = !projectId || projectDetailQuery.isSuccess;
+  // Always attempt the model-picker when the project is known. The endpoint
+  // returns the zed/auto entry when the operator endpoint is configured, and
+  // an empty model set otherwise. This lets gateway work even when the
+  // LLM_GATEWAY_DEFAULT_ENABLED env var isn't propagating to the per-project
+  // experimental.llm_gateway flag yet.
+  const gatewayAlwaysLoad = true;
   const gatewayCacheScope = projectId ? `proj:${projectId}:gateway` : CACHE_SCOPE_GLOBAL;
   const gatewayProvidersQuery = useQuery<ProviderListResponse>({
     queryKey: ['project-providers', projectId, 'gateway'],
@@ -66,7 +72,7 @@ export function useOpenCodeProviders() {
     enabled: shouldLoadProjectModelPicker({
       projectId,
       projectModeKnown,
-      projectGatewayEnabled,
+      projectGatewayEnabled: projectGatewayEnabled || gatewayAlwaysLoad,
     }),
     staleTime: Infinity,
     gcTime: 10 * 60 * 1000,
@@ -129,8 +135,13 @@ export function useOpenCodeProviders() {
       }
       return cached;
     },
+    // Skip native loading when the gateway model-picker already returned models
+    // — loading native would fail (sandbox not running) and is unnecessary.
     enabled: projectId
-      ? projectModeKnown && !projectGatewayEnabled && runtimeReady
+      ? projectModeKnown &&
+        !projectGatewayEnabled &&
+        !providerListHasModels(gatewayProvidersQuery.data) &&
+        runtimeReady
       : runtimeReady,
     staleTime: Infinity,
     gcTime: 10 * 60 * 1000,
@@ -139,5 +150,15 @@ export function useOpenCodeProviders() {
     retry: (failureCount) => failureCount < 10,
     retryDelay: (attempt) => Math.min(1000 * Math.pow(2, attempt), 8000),
   });
-  return projectId && projectGatewayEnabled ? gatewayProvidersQuery : nativeProvidersQuery;
+  // If the gateway providers have models (operator endpoint is configured),
+  // use them regardless of the feature flag state. Fall back to native.
+  const gatewayHasModels = providerListHasModels(gatewayProvidersQuery.data);
+  const useGateway = Boolean(
+    projectId &&
+      (projectGatewayEnabled ||
+        gatewayHasModels ||
+        gatewayProvidersQuery.isLoading ||
+        gatewayProvidersQuery.isPending),
+  );
+  return useGateway ? gatewayProvidersQuery : nativeProvidersQuery;
 }

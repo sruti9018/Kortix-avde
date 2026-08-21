@@ -4,6 +4,7 @@ import {
   listDiscoverConnectors,
   listPipedreamApps,
   listPipedreamSections,
+  getConnectStatus,
   type PipedreamCategory,
 } from '@zed/sdk';
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -123,6 +124,21 @@ export function useCatalog(
   const category = opts.focusCategory ?? null;
   const searching = activeQuery.length > 0;
 
+  // Preflight: check if the Pipedream (Easy Connect) provider is configured on
+  // this deployment before firing catalogue queries that will 501/500 when it
+  // isn't. Self-hosted deployments without PIPEDREAM_* env vars set hit this.
+  const connectStatusQuery = useQuery({
+    queryKey: ['connect-status'],
+    queryFn: () => getConnectStatus(),
+    staleTime: 10 * 60_000,
+    enabled: opts.enabled && source === 'easy-connect',
+    // Never surface this as an error to the UI — if the endpoint itself fails,
+    // treat it as "not configured" and keep the catalogue empty/disabled.
+    retry: false,
+  });
+  const easyConnectEnabled =
+    opts.enabled && source === 'easy-connect' && (connectStatusQuery.data?.configured ?? false);
+
   const discoverQuery = useInfiniteQuery({
     queryKey: ['discover-connectors', projectId, activeQuery],
     queryFn: ({ pageParam }) =>
@@ -146,7 +162,7 @@ export function useCatalog(
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => (last.hasMore ? last.nextCursor : undefined),
     staleTime: 60_000,
-    enabled: opts.enabled && source === 'easy-connect',
+    enabled: easyConnectEnabled,
     placeholderData: keepPreviousData,
   });
 
@@ -161,7 +177,7 @@ export function useCatalog(
         maxCategories: SECTION_COUNT,
       }),
     staleTime: 5 * 60_000,
-    enabled: opts.enabled && source === 'easy-connect' && !searching && category === null,
+    enabled: easyConnectEnabled && !searching && category === null,
   });
 
   const active = source === 'discover' ? discoverQuery : easyConnectQuery;
@@ -261,10 +277,14 @@ export function useCatalog(
     // `isLoading` is the COLD state only — no cards on screen at all. A search
     // over a populated catalogue keeps its results and reports `isRefreshing`,
     // so the grid dims instead of blanking to skeletons.
-    isLoading: opts.enabled && (active.isLoading || (showingSections && sectionsQuery.isLoading)),
+    isLoading:
+      opts.enabled &&
+      (source === 'easy-connect' && !connectStatusQuery.isSuccess
+        ? connectStatusQuery.isLoading
+        : active.isLoading || (showingSections && sectionsQuery.isLoading)),
     isRefreshing: opts.enabled && isPlaceholderData,
-    isError: active.isError,
-    error: active.error,
+    isError: (source === 'easy-connect' ? easyConnectEnabled : true) && active.isError,
+    error: (source === 'easy-connect' ? easyConnectEnabled : true) ? active.error : null,
     hasMore: opts.enabled && hasNextPage && !isPlaceholderData,
     isLoadingMore: isFetchingNextPage,
     loadMore,

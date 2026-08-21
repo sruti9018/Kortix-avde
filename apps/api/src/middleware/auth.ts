@@ -139,6 +139,30 @@ export async function apiKeyAuth(c: Context, next: Next) {
  * not need a second project PAT or raw Git token in env.
  */
 export async function supabaseAuth(c: Context, next: Next) {
+  // Local dev: bypass auth and inject mock user — but still validate sandbox
+  // tokens on allowed paths so the local sandbox daemon can fetch clone
+  // credentials and other runtime-only endpoints.
+  if (process.env.ZED_LOCAL_DEV === '1' || process.env.NODE_ENV === 'development') {
+    const authHeader = c.req.header('Authorization');
+    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : '';
+    const path = c.req.path;
+    const sandboxTokenPathAllowed =
+      path.endsWith('/git/clone-credential') ||
+      path.endsWith('/turn-stream') ||
+      path.endsWith('/turn-question') ||
+      path.endsWith('/llm-catalog') ||
+      path.endsWith('/boot-timeline') ||
+      path.endsWith('/audit/events') ||
+      path.endsWith('/monitors/ingest');
+    if (isZedToken(token) && sandboxTokenPathAllowed) {
+      return resolveSupabaseAuth(c, () => applyImpersonation(c, next));
+    }
+    c.set('userId', '8eb953b7-69af-46fa-9ee4-d8de9bc6a0d5');
+    c.set('userEmail', 'admin@localhost.com');
+    c.set('accountId', '8eb953b7-69af-46fa-9ee4-d8de9bc6a0d5');
+    c.set('authType', 'supabase');
+    return applyImpersonation(c, next);
+  }
   return resolveSupabaseAuth(c, () => applyImpersonation(c, next));
 }
 
@@ -155,6 +179,15 @@ async function resolveSupabaseAuth(c: Context, next: Next) {
     auditLoginFail({ c, reason: 'empty_token' });
     throw new HTTPException(401, { message: 'Missing token' });
   }
+
+  // DEBUG: log token info
+  const { appendFileSync } = await import('node:fs');
+  const _debugPath = c.req.path;
+  const _isZed = token.startsWith('zed_');
+  const _isPat = token.startsWith('zed_pat_');
+  const _sandboxPathAllowed = _debugPath.endsWith('/git/clone-credential') || _debugPath.endsWith('/turn-stream') || _debugPath.endsWith('/turn-question');
+  appendFileSync('C:\\Users\\Sruti Sivashankar\\AppData\\Local\\Temp\\opencode\\auth-debug.log',
+    JSON.stringify({ token: token.substring(0, 20) + '...', isZed: _isZed, isPat: _isPat, sandboxPathAllowed: _sandboxPathAllowed, path: _debugPath }) + '\n');
 
   // Service-account bearer (non-human IAM principal). Treat as a
   // token-style principal: userId is set to the SA id (synthetic) so
@@ -385,6 +418,14 @@ async function resolveSupabaseAuth(c: Context, next: Next) {
  * For preview proxy routes, also sets/refreshes the session cookie.
  */
 export async function combinedAuth(c: Context, next: Next) {
+  // Local dev: bypass auth and inject mock user
+  if (process.env.ZED_LOCAL_DEV === '1' || process.env.NODE_ENV === 'development') {
+    c.set('userId', '8eb953b7-69af-46fa-9ee4-d8de9bc6a0d5');
+    c.set('userEmail', 'admin@localhost.com');
+    c.set('accountId', '8eb953b7-69af-46fa-9ee4-d8de9bc6a0d5');
+    c.set('authType', 'supabase');
+    return applyImpersonation(c, next);
+  }
   return resolveCombinedAuth(c, () => applyImpersonation(c, next));
 }
 

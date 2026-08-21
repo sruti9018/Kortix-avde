@@ -212,7 +212,7 @@ export function projectLlmCatalogToProviderList(
 ): ProviderListResponse {
   const models = Object.fromEntries(
     Object.entries(catalog.models ?? {}).filter(
-      ([modelId]) => modelId !== 'auto' && modelId !== 'zed/auto',
+      ([modelId]) => modelId !== 'auto',
     ),
   );
   const firstModelId = Object.keys(models)[0];

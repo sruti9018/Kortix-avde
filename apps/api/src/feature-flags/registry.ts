@@ -193,7 +193,7 @@ const FLAGS: readonly FeatureFlagDef[] = [
     // Fleet rollout switch. Operators can default the gateway on for every
     // project, while explicit project overrides still win and the master
     // availability gate above remains the emergency kill switch.
-    platformDefault: () => config.LLM_GATEWAY_DEFAULT_ENABLED,
+    platformDefault: () => config.LLM_GATEWAY_DEFAULT_ENABLED || config.LLM_GATEWAY_ENABLED,
     enforcement: 'behavioral',
     enforcementNote:
       'Enablement decides ZED_LLM_* env injection at sandbox provision plus ' +

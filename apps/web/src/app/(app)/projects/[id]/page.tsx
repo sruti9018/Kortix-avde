@@ -3,6 +3,7 @@
 import type { AttachedFile } from '@/features/session/session-chat-input';
 
 import { buildNewSessionCreateInput } from '@/features/workspace/project-layout/new-session-create';
+import { VIRTUAL_COMPUTER_SLUG } from '@/features/workspace/project-layout/new-session-create';
 import {
   ProjectHome,
   type ProjectHomeSendOptions,
@@ -18,7 +19,9 @@ import {
 import { isBillingEnabled } from '@/lib/config';
 import { useComposerPrefillStore } from '@/stores/composer-prefill-store';
 import { usePendingFilesStore } from '@/stores/session-composer-handoff-store';
+import { useSessionBrowserStore } from '@/stores/session-browser-store';
 import { useUpgradeDialogStore } from '@/stores/upgrade-dialog-store';
+import { useZedComputerStore } from '@/stores/zed-computer-store';
 import { getProjectDetail } from '@zed/sdk';
 import { contract, qk, writeStartStash } from '@zed/sdk/react';
 import { useQuery } from '@tanstack/react-query';
@@ -102,6 +105,41 @@ export default function ProjectIndexPage() {
         return;
       }
 
+      // Virtual Computer mode: proxy the prompt to the local bytebot-agent
+      // instead of creating a Zed session. The bytebot-agent controls the
+      // desktop via bytebotd and streams task progress back via SSE.
+      if (options?.sandbox_slug === VIRTUAL_COMPUTER_SLUG) {
+        setSending(true);
+        const apiBase = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8008/v1';
+        fetch(`${apiBase}/v1/virtual-computer/tasks`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: text, model: options?.model ?? undefined }),
+        })
+          .then(async (resp) => {
+            if (!resp.ok) {
+              const err = await resp.json().catch(() => ({ error: 'Failed' }));
+              throw new Error(err.error || 'Failed to create task');
+            }
+            // Store the task ID so the task progress component can track it
+            const reader = resp.body?.getReader();
+            if (reader) {
+              const decoder = new TextDecoder();
+              let buffer = '';
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+              }
+            }
+            setSending(false);
+          })
+          .catch(() => {
+            setSending(false);
+          });
+        return;
+      }
+
       // Identical create-first path to every other new-session entry point: the
       // composer shows a sending spinner for the create RTT (~one round trip),
       // then navigates into the instant shell, which auto-sends `text` once the
@@ -145,6 +183,12 @@ export default function ProjectIndexPage() {
           });
           if (files?.length) {
             usePendingFilesStore.getState().setPendingFiles(files);
+          }
+          // Virtual Computer mode: pre-open the Desktop panel view so the VNC
+          // canvas mounts as soon as the session shell renders.
+          if (options?.sandbox_slug === VIRTUAL_COMPUTER_SLUG) {
+            useSessionBrowserStore.getState().setView(sessionId, 'desktop');
+            useZedComputerStore.getState().setIsSidePanelOpen(true);
           }
         },
       });

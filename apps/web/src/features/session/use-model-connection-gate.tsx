@@ -94,9 +94,18 @@ export function useModelConnectionGate(
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [projectModalTab, setProjectModalTab] = useState<'providers' | 'models'>('providers');
 
+  // Treat the gateway as enabled if ANY zed model is already marked enabled in
+  // the list — the server returns zed models only when the operator endpoint is
+  // wired up, so their presence is sufficient proof regardless of the per-project
+  // feature-flag state (which may lag for projects created before the flag).
+  const hasEnabledZedModel = useMemo(
+    () => models.some((m) => m.providerID === 'zed' && m.enabled !== false),
+    [models],
+  );
+  const gatewayActive = llmGatewayEnabled || hasEnabledZedModel;
   const baseModels = useMemo(
-    () => (llmGatewayEnabled ? models : models.filter((m) => m.providerID !== 'zed')),
-    [models, llmGatewayEnabled],
+    () => (gatewayActive ? models : models.filter((m) => m.providerID !== 'zed')),
+    [models, gatewayActive],
   );
   const secretsQuery = useQuery({
     queryKey: qk.project.secrets(projectId ?? ''),
@@ -138,9 +147,26 @@ export function useModelConnectionGate(
   );
   const isSelectableModel = useCallback(
     (selectedModel: ModelKey) => {
-      const model = modelsByKey.get(`${selectedModel.providerID}:${selectedModel.modelID}`);
-      if (!model) return false;
-      return isModelOffered(model);
+      const key1 = `${selectedModel.providerID}:${selectedModel.modelID}`;
+      const m1 = modelsByKey.get(key1);
+      if (m1) return isModelOffered(m1);
+
+      if (selectedModel.providerID === 'zed') {
+        if (selectedModel.modelID === 'auto' || selectedModel.modelID === 'zed/auto') {
+          const autoModel = Array.from(modelsByKey.values()).find(
+            (m) => m.providerID === 'zed' && (m.modelID === 'auto' || m.modelID === 'zed/auto'),
+          );
+          if (autoModel) return isModelOffered(autoModel);
+        }
+
+        const altId = selectedModel.modelID.startsWith('openai/')
+          ? selectedModel.modelID.replace(/^openai\//, '')
+          : `openai/${selectedModel.modelID}`;
+        const key2 = `zed:${altId}`;
+        const m2 = modelsByKey.get(key2);
+        if (m2) return isModelOffered(m2);
+      }
+      return false;
     },
     [modelsByKey, isModelOffered],
   );

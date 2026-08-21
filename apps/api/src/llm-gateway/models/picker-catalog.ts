@@ -83,10 +83,21 @@ export function providerFlagship(providerId: string): string | null {
   return sorted[0]?.id ?? null;
 }
 
+import { config } from '../../config';
+
 /** Whether a provider exposes a BYOK upstream and is connected for `connectedEnvVars`. */
 export function isProviderConnected(providerId: string, connectedEnvVars: Set<string>): boolean {
   const upstream = resolveCatalogUpstream(providerId);
-  return !!upstream && connectedEnvVars.has(upstream.envVar.toUpperCase());
+  if (!upstream) return false;
+  if (connectedEnvVars.has(upstream.envVar.toUpperCase())) return true;
+  if (
+    config.LLM_GATEWAY_ENABLED &&
+    (upstream.kind === 'openai-compat' || upstream.kind === 'openai-responses') &&
+    config.OPENAI_API_KEY
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -108,7 +119,7 @@ export function projectPickerCatalog<T>(
   const compact: Record<string, T> = {};
 
   for (const [model, entry] of Object.entries(fullCatalog)) {
-    if (model === 'auto' || model === 'zed/auto') continue;
+    // Allow 'auto' through so it appears in the model picker dropdown.
     const slash = model.indexOf('/');
     const managed = slash === -1;
     const provider = managed ? null : model.slice(0, slash);

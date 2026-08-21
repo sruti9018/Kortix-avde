@@ -96,7 +96,9 @@ export interface ReasoningEffortControl {
 export function reasoningEffortValuesFor(wireModel: string | undefined): string[] {
   if (!wireModel) return [];
   const catalogModel = catalogModelForGateway(wireModel);
-  return generationControlCapabilities(catalogModel).reasoningEffort?.values ?? [];
+  const values = generationControlCapabilities(catalogModel).reasoningEffort?.values ?? [];
+  // Catalog data can include null entries at runtime despite the string[] type; filter them.
+  return values.filter((v): v is string => typeof v === 'string' && v.length > 0);
 }
 
 /**

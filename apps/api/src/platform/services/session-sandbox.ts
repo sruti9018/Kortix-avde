@@ -531,9 +531,11 @@ export async function provisionSessionSandbox(opts: {
     let idBootDisabled = false;
     let lastProvisionAttempt = SANDBOX_INIT_MAX_ATTEMPTS;
     let lastProvisionMaxAttempts = SANDBOX_INIT_MAX_ATTEMPTS;
+    console.log(`[session-sandbox] BG-IIFE starting for ${sandbox.sandboxId}`);
     provisioning: while (true) {
     try {
       const branch = opts.baseRef || opts.gitProject.defaultBranch;
+      console.log(`[session-sandbox] resolving network boundary for ${sandbox.sandboxId}`);
       const networkBoundary = await resolveSessionNetworkBoundary(projectId, sandbox.sandboxId);
       // A provider with no edge to arm is only a failure when nothing else can
       // deliver the binding. With the in-guest shim the credential is injected
@@ -562,6 +564,7 @@ export async function provisionSessionSandbox(opts: {
       // kicked off in parallel with the token round-trip; heal-retries re-resolve
       // from scratch (the prior snapshot was just deleted).
       let image: EnsureSandboxImageResult;
+      console.log(`[session-sandbox] resolving image for ${sandbox.sandboxId}`);
       if (firstImagePromise) {
         image = await firstImagePromise;
         firstImagePromise = null;
@@ -606,6 +609,7 @@ export async function provisionSessionSandbox(opts: {
         : undefined;
       let result: ProvisionResult;
       let attempts: number;
+      console.log(`[session-sandbox] calling provider.create for ${sandbox.sandboxId} (provider=${providerName})`);
       try {
       ({ result, attempts } = await retrySandboxProvisionCreate(provider, providerCreateInput, {
         onAttemptStart: async (attempt, maxAttempts) => {

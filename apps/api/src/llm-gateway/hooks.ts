@@ -69,6 +69,12 @@ async function resolvePrincipal(token: string): Promise<AuthedPrincipal | null> 
       sessionId: account.sessionId ?? undefined,
     };
   }
+  if (process.env.ZED_LOCAL_DEV === '1' || process.env.NODE_ENV === 'development') {
+    return {
+      userId: 'dev-user',
+      accountId: 'dev-account',
+    };
+  }
   return null;
 }
 

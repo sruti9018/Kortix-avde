@@ -374,6 +374,10 @@ projectsApp.openapi(
   const projectId = c.req.param('projectId');
   const authType = (c as any).get('authType') as string | undefined;
   const tokenProjectId = (c as any).get('tokenProjectId') as string | undefined;
+  const apiKeyType = (c as any).get('apiKeyType') as string | undefined;
+  const { appendFileSync } = await import('fs');
+  appendFileSync('C:\\Users\\Sruti Sivashankar\\AppData\\Local\\Temp\\opencode\\clone-cred-debug.log',
+    JSON.stringify({ authType, apiKeyType, tokenProjectId, projectId, path: c.req.path, time: new Date().toISOString() }) + '\n');
 
   let projectRow: typeof projects.$inferSelect | null = null;
 
